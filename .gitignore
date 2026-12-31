@@ -1,0 +1,18 @@
+# Local output and user configuration
+Waterdrop.exe
+Waterdrop.Settings.exe
+Waterdrop.Preview.dll
+Waterdrop.ini
+drop.o
+stress.exe
+preview.exe
+settings.png
+render-error.txt
+*.v*tmp
+*.tmp
+
+# Historical archives are retained locally, separate from current source
+backup/
+
+# Built release bundle
+release/
