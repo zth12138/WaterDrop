@@ -1,0 +1,26 @@
+1 ICON "../../drop.ico"
+1 24 "drop.manifest"
+1 VERSIONINFO
+FILEVERSION 5,37,0,0
+PRODUCTVERSION 5,37,0,0
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+ BLOCK "StringFileInfo"
+ BEGIN
+  BLOCK "040904B0"
+  BEGIN
+   VALUE "FileDescription", "Waterdrop ANI Lab\0"
+   VALUE "FileVersion", "5.37.0\0"
+   VALUE "ProductVersion", "5.37_ANI_Lab\0"
+   VALUE "ProductName", "Waterdrop\0"
+   VALUE "OriginalFilename", "Waterdrop.exe\0"
+  END
+ END
+ BLOCK "VarFileInfo"
+ BEGIN
+  VALUE "Translation", 0x409, 1200
+ END
+END
+
+

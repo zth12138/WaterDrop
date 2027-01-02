@@ -15,8 +15,8 @@ using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Windows.Interop;
 using Microsoft.Win32;
-[assembly:AssemblyVersion("5.31.0.0")]
-[assembly:AssemblyInformationalVersion("5.31_GPT")]
+[assembly:AssemblyVersion("5.38.1.0")]
+[assembly:AssemblyInformationalVersion("5.38.1_GPT")]
 [assembly:AssemblyProduct("Waterdrop")]
 class PanelApp {
  [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd,int attr,ref int value,int bytes);
@@ -348,7 +348,7 @@ class PanelApp {
  int checks=0;
  const int CursorFormat=28;
  void RefreshFormat(){
-  int selected=offline?1:Call(CursorFormat);
+  int selected=offline?0:Call(CursorFormat);
   if(selected<0)return;
   W<RadioButton>("FormatCur").Content=v[Material]==Invert&&v[SmoothInvert]==0?"B · 原生反色":"B · 像素锁定";
   W<RadioButton>(selected==1?"FormatCur":"FormatAni").IsChecked=true;

@@ -1,11 +1,12 @@
 @echo off
 setlocal
 pushd "%~dp0"
-set "OUTDIR=release\5.31_GPT"
+set "OUTDIR=release\5.38.1_GPT"
 set "OBJ=%TEMP%\Waterdrop-%RANDOM%-%RANDOM%.o"
 if not exist "%OUTDIR%" mkdir "%OUTDIR%"
 if not exist "%OUTDIR%" goto failed
-if not exist "%OUTDIR%\Waterdrop.ini" if exist "release\5.30_GPT\Waterdrop.ini" copy /y "release\5.30_GPT\Waterdrop.ini" "%OUTDIR%\Waterdrop.ini" >nul
+if not exist "%OUTDIR%\Waterdrop.ini" if exist "release\5.38_GPT\Waterdrop.ini" copy /y "release\5.38_GPT\Waterdrop.ini" "%OUTDIR%\Waterdrop.ini" >nul
+if not exist "%OUTDIR%\Waterdrop.ini" if exist "release\5.33_GPT\Waterdrop.ini" copy /y "release\5.33_GPT\Waterdrop.ini" "%OUTDIR%\Waterdrop.ini" >nul
 if not exist "%OUTDIR%\Waterdrop.ini" if exist "release\Waterdrop.ini" copy /y "release\Waterdrop.ini" "%OUTDIR%\Waterdrop.ini" >nul
 windres.exe -i drop.rc -o "%OBJ%"
 if errorlevel 1 goto failed
@@ -18,7 +19,7 @@ call settings.cmd "%OUTDIR%\Waterdrop.Settings.exe"
 if errorlevel 1 goto failed
 copy /y "使用说明.txt" "%OUTDIR%\使用说明.txt" >nul
 if errorlevel 1 goto failed
-echo Built Waterdrop 5.31 in %OUTDIR%
+echo Built Waterdrop 5.38.1 in %OUTDIR%
 popd
 endlocal
 exit /b 0

@@ -1,7 +1,7 @@
 #pragma once
 #include <cstdarg>
 
-// 5.31 A/B diagnostic build. Only the main process starts the recorder. The
+// Only the main process starts the recorder. The
 // recovery process must be able to restore cursors without a log or hooks.
 struct CursorTrace {
  enum { MarkKey=2, Capacity=128*1024, MaxBytes=12*1024*1024 };
@@ -74,7 +74,7 @@ struct CursorTrace {
    if(ok)file=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
    ok=ok&&file!=INVALID_HANDLE_VALUE;bytes=0;
    char header[100];
-   int len=snprintf(header,sizeof(header),"# Waterdrop 5.31_GPT continued part=%u elapsed_ms\r\n",++part);
+   int len=snprintf(header,sizeof(header),"# Waterdrop 5.38.1_GPT continued part=%u elapsed_ms\r\n",++part);
    if(ok)ok=writeBlock(header,len);
   }
   if(ok&&lost){
@@ -177,7 +177,7 @@ struct CursorTrace {
   hooks[0]=SetWinEventHook(EVENT_SYSTEM_CAPTURESTART,EVENT_SYSTEM_MOVESIZEEND,NULL,eventProc,0,0,WINEVENT_OUTOFCONTEXT);
   hooks[1]=SetWinEventHook(EVENT_OBJECT_SHOW,EVENT_OBJECT_HIDE,NULL,eventProc,0,0,WINEVENT_OUTOFCONTEXT);
   hooks[2]=SetWinEventHook(EVENT_OBJECT_NAMECHANGE,EVENT_OBJECT_NAMECHANGE,NULL,eventProc,0,0,WINEVENT_OUTOFCONTEXT);
-  line("START Waterdrop 5.31_GPT A/B elapsed_ms QPC canvas=192x192 A=ANI(2x600j) B=CUR_PIXEL_or_CUR_XOR requested=%s",formatName());
+  line("START Waterdrop 5.38.1_GPT A/B elapsed_ms QPC render=%dx%d A=ANI(2x600j) canvasA=%dx%d inset=%d canvasB=%dx%d requested=%s",N,N,aniSide,aniSide,aniInset,N,N,formatName());
   line("LEGEND flags=0:hidden,1:showing,2:suppressed,-1:error role=-3:error,-2:null,-1:other,0:arrow,1:text,2:nwse,3:nesw,4:we,5:ns,6:move,7:wait,8:starting,9:cross,10:pen,11:hand");
   line("SOURCES captureMoveHook=%d cursorShowHideHook=%d cursorChangeHook=%d markHotkey=%d probeTarget_ms=2",
        int(hooks[0]!=NULL),int(hooks[1]!=NULL),int(hooks[2]!=NULL),int(hotkey));
@@ -265,11 +265,11 @@ struct CursorTrace {
   line("%s rev=%lu pixels=%u alphaPixels=%u hotspot=%d,%d stretch=%.3f press=%.3f drive=%.3f",
        baseline?"BASE_FRAME":"FRAME",revision,pixels,opaque,frame.hx,frame.hy,motion.pose.amount,motion.squash,motion.amount);
  }
- void publish(int i,double begin,BOOL ok,DWORD error,bool restoring=false,bool moveFrame=false){
+ void publish(int i,double begin,BOOL ok,DWORD error,bool restoring=false){
   ++sets;if(!ok)++failed;
   if(ok)installedAt[i]=restoring?0.:now();
   if(!ok||detailed())line("SET role=%d rev=%lu visibleRole=%d restore=%d ok=%d error=%lu cost_us=%.0f total=%u format=%s",
-     i,revision,lastRole,int(restoring),int(ok),error,(now()-begin)*1.e6,sets,restoring?"original":moveFrame?"CUR_MOVE":formatName());
+     i,revision,lastRole,int(restoring),int(ok),error,(now()-begin)*1.e6,sets,restoring?"original":formatName());
  }
 } trace;
 

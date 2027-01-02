@@ -1,4 +1,5 @@
 #include "shape.h"
+#include "native_cursor.h"
 #include "desktop_tile.h"
 #include "invert.h"
 #include "pixel_cursor.h"
@@ -20,7 +21,7 @@ int strength=1,sz=0;
 bool outline=false,springFX=true,dragStretch=false;
 enum Material { Solid=0, Invert=1, Liquid=2 };
 int material=Invert,refraction=70,blur=55;
-bool staticCursor=true;
+bool staticCursor=false;
 PixelCursor pixel;
 bool smoothInvert=true,motionBlur=true;
 bool samplesDesktop(){return material==Liquid||(material==Invert&&smoothInvert);}
@@ -40,7 +41,6 @@ int lower=1100,upper=2400,curve=1,elasticity=65;
 const UINT panelGet=WM_APP+40,panelSet=WM_APP+41,openPanel=WM_APP+42;
 HANDLE panelProcess=NULL;
 int autoWidth=54;
-double nativeScale=1.;
 wchar_t settings[MAX_PATH]={};
 int readSetting(const wchar_t *key,int def,int maxVal){
  unsigned int n=GetPrivateProfileInt(L"Waterdrop",key,def,settings);
@@ -65,7 +65,6 @@ void readSize(){
  if(f)dpi=f();
  // Account for the user's pointer-size setting once, at render time.
  double factor=base/32.;
- nativeScale=max(1.,factor);
  autoWidth=max(24,min(72,(int)floor(base*.60*dpi/96.*factor+.5)));
 }
 void loadConfig(){
@@ -79,7 +78,7 @@ void loadConfig(){
  trail=readSetting(L"Stretch",1,1)!=0;clickFX=readSetting(L"Click",1,1)!=0;
  outline=readSetting(L"Outline",0,1)!=0;
  material=readSetting(L"Material",readSetting(L"Invert",1,1),Liquid);
- staticCursor=readSetting(L"PixelCursor",1,1)!=0;
+ staticCursor=readSetting(L"PixelCursor",0,1)!=0;
  smoothInvert=readSetting(L"SmoothInvert",1,1)!=0;
  motionBlur=readSetting(L"MotionBlur",1,1)!=0;
  refraction=readSetting(L"GlassRefraction",70,100);
@@ -123,8 +122,8 @@ const int roleCount=12;
 const WORD roleId[roleCount]={32512,32513,32642,32643,32644,32645,32646,32514,32650,32515,32631,32649};
 struct Slot{
  HCURSOR handle,original;
- bool installed,anchor,dragFrame;
- DWORD hx,hy,revision;
+ bool installed,anchor;
+ DWORD side,hx,hy,revision;
 };
 Slot slots[roleCount]={};
 DWORD revision=0;
@@ -195,9 +194,15 @@ bool matches(int i,bool exact){
  if(!GetIconInfo(LoadCursor(NULL,MAKEINTRESOURCE(roleId[i])),&info))return false;
  BITMAP bm={};GetObject(info.hbmMask,sizeof(bm),&bm);
  DeleteObject(info.hbmMask);if(info.hbmColor)DeleteObject(info.hbmColor);
- return info.hbmColor && bm.bmWidth==N && bm.bmHeight==N &&
-    info.xHotspot>5 && info.yHotspot>5 && info.xHotspot<N-5 && info.yHotspot<N-5 &&
-    (!exact||(info.xHotspot==slots[i].hx&&info.yHotspot==slots[i].hy));
+ if(!info.hbmColor||bm.bmWidth!=bm.bmHeight)return false;
+ // During an A/B change some slots still use their previous format.
+ if(exact)return DWORD(bm.bmWidth)==slots[i].side&&
+                 info.xHotspot==slots[i].hx&&info.yHotspot==slots[i].hy;
+ // The recovery process has no per-slot history. Recognize either canvas.
+ if(bm.bmWidth!=N&&bm.bmWidth!=aniSide)return false;
+ DWORD inset=(bm.bmWidth-N)/2;
+ return info.xHotspot>=inset&&info.xHotspot<inset+N&&
+        info.yHotspot>=inset&&info.yHotspot<inset+N;
 }
 bool ours(){return matches(0,owns);}
 bool restoreRole(int i,HCURSOR original,bool exact){
@@ -273,48 +278,15 @@ void tooltip(){
                 trace.hotkey?L"Ctrl + Alt + F10 标记":L"右键标记");
  Shell_NotifyIcon(NIM_MODIFY,&ni);
 }
-// A and the temporary system-panel cursor use two identical ANI frames.
-// B normally feeds a single RT_CURSOR (two hotspot WORDs plus the DIB).
-// Both routes share the bottom-up pixels, AND mask and physical dimensions.
-struct NativeCursor {
- enum { dibBytes=40+N*N*4+BYTES, iconBytes=22+dibBytes,
-        frameBytes=8+iconBytes, total=12+44+12+2*frameBytes };
- alignas(4) BYTE data[total];int pos;
- void put16(unsigned n){data[pos++]=(BYTE)n;data[pos++]=(BYTE)(n>>8);}
- void put32(unsigned n){put16(n);put16(n>>16);}
- void tag(const char *s){memcpy(data+pos,s,4);pos+=4;}
- NativeCursor(){
-  pos=0;
-  tag("RIFF");put32(total-8);tag("ACON");
-  tag("anih");put32(36);put32(36);put32(2);put32(2);
-  put32(0);put32(0);put32(0);put32(0);put32(600);put32(1);
-  tag("LIST");put32(4+2*frameBytes);tag("fram");
- }
- HCURSOR make(const Mask &m,bool single){
-  // Keep the 68-byte RIFF prefix untouched even across repeated A/B changes.
-  pos=68;
-  if(single){
-   put16(m.hx);put16(m.hy);
-  }else{
-   tag("icon");put32(iconBytes);
-   put16(0);put16(2);put16(1);
-   put16(N*257);put16(0);put16(m.hx);put16(m.hy);put32(dibBytes);put32(22);
-  }
-  put32(40);put32(N);put32(N*2);put16(1);put16(32);
-  put32(BI_RGB);put32(N*N*4+BYTES);put32(0);put32(0);put32(0);put32(0);
-  for(int y=N-1;y>=0;y--){memcpy(data+pos,m.b+N*y,N*4);pos+=N*4;}
-  for(int y=N-1;y>=0;y--){memcpy(data+pos,m.a+STR*y,STR);pos+=STR;}
-  if(single){
-   if(pos!=68+4+dibBytes)return NULL;
-   return (HCURSOR)CreateIconFromResourceEx(data+68,4+dibBytes,FALSE,0x30000,N,N,0);
-  }
-  if(pos+frameBytes!=total)return NULL;
-  memcpy(data+pos,data+68,frameBytes);
-  return (HCURSOR)CreateIconFromResourceEx(data,total,FALSE,0x30000,N,N,0);
- }
-};
-NativeCursor native;
-HCURSOR toNative(const Mask &frame,bool panel=false){return native.make(frame,staticCursor&&!panel);}
+NativeCursor<aniSide> aniCursor;
+NativeCursor<N> pixelCursor;
+int resourceSide(){return staticCursor?N:aniSide;}
+int resourceInset(){return staticCursor?0:aniInset;}
+HCURSOR toNative(const Mask &frame,bool panel=false){
+ if(!staticCursor)return aniCursor.make(frame,false,revision);
+ // Keep B's transparent anchors, XOR and temporary shell ANI at 192px.
+ return pixelCursor.make(frame,!panel,revision);
+}
 
 struct Passage{
  double lastMove=-1,busySince=-1,hungSince=-1,visualSince=0,transitionAt=0,transitionDuration=.14,fromPhase=0;
@@ -373,75 +345,6 @@ struct DragStart {
   return missingAt>=0&&t-missingAt<grace;
  }
 } dragStart;
-// A: use native single-image cursors during a window move. A static ANI
-// still has a Windows playback clock even if both images are identical.
-struct NativeMove {
- bool active=false,latched=false,pressed=false,waiting=false;
- POINT pressPoint={};
- HWND probed=NULL;
- POINT point={};
- double probedAt=-1.;
- bool onCaption=false;
- bool caption(HWND root,POINT p,double t,bool force){
-  if(!root)return false;
-  bool same=probed==root&&point.x==p.x&&point.y==p.y;
-  // A stationary pointer can outlive a tab layout change. Recheck rarely
-  // at rest, and never issue cross-thread probes at mouse report rate.
-  if(same&&t-probedAt<(force?.080:.200))return onCaption;
-  if(!force&&root==probed&&t-probedAt<.016)return onCaption;
-  DWORD_PTR hit=0;
-  bool known=SendMessageTimeoutW(root,WM_NCHITTEST,0,MAKELPARAM(p.x,p.y),
-               SMTO_ABORTIFHUNG|SMTO_BLOCK,force?4:2,&hit)!=0;
-  if(!known&&!same)onCaption=false;
-  if(known)onCaption=hit==HTCAPTION;
-  probed=root;point=p;probedAt=t;
-  return onCaption;
- }
- void observe(const CURSORINFO &ci,int role,bool down,HWND root,double t,double dt){
-  bool was=active;
-  bool eligible=!staticCursor&&ci.flags==CURSOR_SHOWING;
-  bool first=eligible&&down&&!pressed,released=pressed&&!down;
-  pressed=eligible&&down;
-  if(!eligible){
-   latched=active=waiting=onCaption=false;probed=NULL;
-  }else if(!down){
-   latched=waiting=false;
-   // Install the same steady frame while approaching a draggable caption.
-   // Don't disturb a fast pass, link/text transition or ordinary click.
-   V delta=V(ci.ptScreenPos.x,ci.ptScreenPos.y)-motion.prev;
-   double speed=motion.started?delta.mag()/max(.001,dt):0.;
-   bool settled=motion.pose.amount<.04&&motion.age>=.25&&abs(motion.squash)<.004;
-   bool slow=was?(speed<620.||delta.mag()<=2.):speed<360.;
-   bool hover=role==0&&pass.visual==VIS_NORMAL&&!pass.transition(t)&&settled&&slow;
-   active=hover&&caption(root,ci.ptScreenPos,t,released);
-  }else{
-   if(first){
-    // A button beside a draggable caption must keep its own click feedback.
-    latched=(role==0&&caption(root,ci.ptScreenPos,t,true))||
-            (was&&role==6&&dragStart.fromArrow);
-    pressPoint=ci.ptScreenPos;
-    // On a fast click without a hover frame, leave the existing ANI alone
-    // until the pointer actually starts to travel or the move loop starts.
-    waiting=latched&&!was;
-   }
-   if(!latched&&dragStart.window&&dragStart.fromArrow)latched=true;
-   if(dragStart.window||role!=0||ci.ptScreenPos.x!=pressPoint.x||ci.ptScreenPos.y!=pressPoint.y)
-    waiting=false;
-   active=latched&&!waiting&&(role==0||role==6);
-   if(first&&latched)
-    trace.line("A_PRESS prepared=%d source=%s",int(was&&slots[0].dragFrame&&slots[6].dragFrame),
-               dragStart.window?"move":"caption");
-  }
-  if(active!=was){
-   dirty=true;
-   trace.line("A_MOVE active=%d source=%s role=%d scale=%.3f stretchHeld=%d",
-              int(active),!active?"exit":!down?"hover":dragStart.window?"move":"caption",
-              role,nativeScale,int(dragStretch));
-  }
- }
- bool single(int i)const{return active&&(i==0||i==6);}
- bool steady()const{return waiting||(active&&(!pressed||!(trail&&dragStretch)));}
-} nativeMove;
 bool busyFrame(){
  return draw.exposure.active()||(trail&&motion.stretching())||(clickFX&&motion.age<.24)||
         (springFX&&(motion.squash!=0||motion.rate!=0))||pass.visual!=VIS_NORMAL||pass.transition(now());
@@ -449,21 +352,20 @@ bool busyFrame(){
 bool installFrame(int i,const Mask &frame){
  Slot &r=slots[i];
  if(r.installed&&!matches(i,true)){trace.line("SLOT_MISMATCH role=%d",i);return false;}
- bool single=nativeMove.single(i);
- HCURSOR cursor=single?native.make(frame,true):toNative(frame,usePixels()&&i==panelRoute.role);
+ HCURSOR cursor=toNative(frame,usePixels()&&i==panelRoute.role);
  if(!cursor){trace.line("CREATE_FAIL format=%s role=%d error=%lu",formatName(),i,GetLastError());return false;}
  double begin=now();
  BOOL ok=SetSystemCursor(cursor,roleId[i]);
- trace.publish(i,begin,ok,ok?0:GetLastError(),false,single);
+ trace.publish(i,begin,ok,ok?0:GetLastError());
  if(!ok){DestroyCursor(cursor);return false;}
- r.installed=true;r.anchor=panelRoute.anchorFor(i);r.dragFrame=single;
- r.hx=frame.hx;r.hy=frame.hy;r.revision=revision;
+ r.installed=true;r.anchor=panelRoute.anchorFor(i);
+ r.side=resourceSide();r.hx=frame.hx+resourceInset();r.hy=frame.hy+resourceInset();
+ r.revision=revision;
  return true;
 }
 bool paint(){
  if(!motion.started)draw.exposure.reset();
- bool fixedMove=nativeMove.steady()&&pass.visual==VIS_NORMAL;
- bool resting=fixedMove||!busyFrame();
+ bool resting=!busyFrame();
  bool glass=material==Liquid;
  if(!samplesDesktop()&&owns&&!dirty&&isRest&&resting)return true;
  isRest=resting;
@@ -471,15 +373,9 @@ bool paint(){
  // Smooth inversion and glass both start with a neutral coverage mask.
  draw.rawMask=samplesDesktop();draw.keyline=outline&&!draw.rawMask;draw.invert=material!=Solid;draw.bounce=springFX?elasticity:0;
  double t=now(),mix=pass.blend(t);
- // Windows applies the accessibility cursor multiplier to single-image
- // CURs. Rasterize at the compensated width, retaining the true hotspot.
- double width=nativeMove.active?chosenWidth()/nativeScale:chosenWidth();
- if(fixedMove){
-  Motion rest;
-  draw.render(rest,frame,width,false,false);
- }
- else if(nativeMove.active||mix>=.999)draw.render(motion,frame,width,trail,clickFX,pass.visual,pass.visualRole,max(0.,t-pass.visualSince),motion.held);
- else draw.renderMorph(motion,frame,chosenWidth(),trail,clickFX,
+ double width=chosenWidth();
+ if(mix>=.999)draw.render(motion,frame,width,trail,clickFX,pass.visual,pass.visualRole,max(0.,t-pass.visualSince),motion.held);
+ else draw.renderMorph(motion,frame,width,trail,clickFX,
   pass.fromVisual,pass.fromRole,pass.fromPhase+max(0.,t-pass.transitionAt),
   pass.visual,pass.visualRole,max(0.,t-pass.visualSince),motion.held,mix,
   pass.customSource?pass.fromPoints:NULL);
@@ -544,7 +440,7 @@ int displayRole(const CURSORINFO &ci){
 bool staleRole(int i){
  const Slot &r=slots[i];
  return r.handle&&r.original&&(!r.installed||r.anchor!=panelRoute.anchorFor(i)||
-        r.dragFrame!=nativeMove.single(i)||(!r.anchor&&r.revision!=revision));
+        r.side!=DWORD(resourceSide())||(!r.anchor&&r.revision!=revision));
 }
 bool syncRole(int i){
  if(!staleRole(i))return true;
@@ -647,19 +543,12 @@ bool syncRoles(double t,int current,bool preload=false){
  if(current>0&&!syncRole(current))return false;
  if(!syncRole(0))return false;
  owns=true;
- if(nativeMove.active&&!preload){
-  // Never send the scale-compensated cursor to the other ten roles.
-  bridges=RoleBridges();
-  return syncRole(6);
- }
  if(preload||bridges.reset){
   bridges=RoleBridges();
   for(int i=1;i<roleCount;i++)if(!syncRole(i))return false;
   pixel.close();
   return true;
  }
- // Restore SIZEALL before the ordinary background bridge rotation.
- if(slots[6].dragFrame&&!syncRole(6))return false;
  // Preserve the title-bar handoff, even if another role is next in line.
  if(current==0&&dragStart.fromArrow&&dragStart.starting(t)&&!syncRole(6))return false;
  // A background sample can change every tick. Rotate through at most two
@@ -707,12 +596,11 @@ void updateVisual(int current,HWND under,double t){
  if(target==VIS_NORMAL){
   if(current==11)target=VIS_LINK;
   else if(current==1||current==9||current==10)target=VIS_PRECISION;
-  else if(isResizeRole(current)&&!(current==6&&(nativeMove.active||dragStart.keepArrow(t))))target=VIS_RESIZE;
+  else if(isResizeRole(current)&&!(current==6&&dragStart.keepArrow(t)))target=VIS_RESIZE;
  }
  pass.select(target,current,t);
 }
 void pauseFX(){
- nativeMove=NativeMove();
  KillTimer(win,pixelTimer);
  KillTimer(win,releaseRaiseTimer);
  panelRoute=PanelRoute();
@@ -728,25 +616,24 @@ void pauseFX(){
 // Force a new publication even if the stationary cursor is byte-for-byte
 // unchanged. A/B switches must also replace every preloaded bridge.
 bool publishFormat(const char *reason){
- bool wasMoving=nativeMove.active;
- nativeMove=NativeMove();
- if(wasMoving){
-  dirty=true;draw.exposure.reset();
-  if(!paint())return false;
- }
  panelRoute=PanelRoute();
  inputPanel=InputPanel();
  cursorImage.checked=false;
  const Mask &resource=usePixels()?pixel.anchor:lastMask;
- trace.line("FORMAT_BEGIN reason=%s format=%s width=%d hx=%d hy=%d",reason,formatName(),N,resource.hx,resource.hy);
+ int side=resourceSide(),inset=resourceInset();
+ trace.line("FORMAT_BEGIN reason=%s format=%s width=%d hx=%d hy=%d",reason,formatName(),side,resource.hx+inset,resource.hy+inset);
+ SetLastError(ERROR_SUCCESS);
  HCURSOR test=toNative(resource);
+ DWORD resourceError=test?ERROR_SUCCESS:GetLastError();
  ICONINFO info={};BITMAP bitmap={};
+ SetLastError(ERROR_SUCCESS);
  bool read=test&&GetIconInfo(test,&info);
- if(read&&info.hbmMask)GetObject(info.hbmMask,sizeof(bitmap),&bitmap);
- bool valid=read&&info.hbmColor&&bitmap.bmWidth==N&&bitmap.bmHeight==N&&
-            info.xHotspot==DWORD(resource.hx)&&info.yHotspot==DWORD(resource.hy);
- trace.line("RESOURCE format=%s size=%ldx%ld hx=%lu hy=%lu valid=%d",formatName(),
-            bitmap.bmWidth,bitmap.bmHeight,info.xHotspot,info.yHotspot,int(valid));
+ if(test&&!read)resourceError=GetLastError();
+ if(read&&info.hbmMask&&!GetObject(info.hbmMask,sizeof(bitmap),&bitmap))resourceError=GetLastError();
+ bool valid=read&&info.hbmColor&&bitmap.bmWidth==side&&bitmap.bmHeight==side&&
+            info.xHotspot==DWORD(resource.hx+inset)&&info.yHotspot==DWORD(resource.hy+inset);
+ trace.line("RESOURCE format=%s size=%ldx%ld hx=%lu hy=%lu valid=%d created=%d read=%d error=%lu",formatName(),
+            bitmap.bmWidth,bitmap.bmHeight,info.xHotspot,info.yHotspot,int(valid),int(test!=NULL),int(read),resourceError);
  if(info.hbmMask)DeleteObject(info.hbmMask);
  if(info.hbmColor)DeleteObject(info.hbmColor);
  if(test)DestroyCursor(test);
@@ -805,19 +692,11 @@ bool advance(V p,bool down,double t,double dt){
  if(moved)pass.lastMove=t;
  // Windows still handles hit testing and drag actions for the selected role.
  motion.update(p,down,dt,clickFX,lower,upper,curve,springFX,dragStretch,chosenWidth());
- if((nativeMove.active||nativeMove.waiting)&&pass.visual==VIS_NORMAL){
-  // A short title-bar drag must not resume halfway through a hidden
-  // ripple, squash or old stretch on the first ANI frame after release.
-  motion.age=2.;motion.pressAge=10.;motion.squash=motion.rate=0.;
-  if(nativeMove.steady()){motion.amount=0.;motion.pose=Motion::StretchPose();}
- }
  bool movingShape=pass.visual==VIS_NORMAL||pass.visual==VIS_LINK||
                   (pass.visual==VIS_PRECISION&&pass.visualRole==1);
- if(material==Solid&&motionBlur&&movingShape&&!motion.reversing&&!nativeMove.steady())
+ if(material==Solid&&motionBlur&&movingShape&&!motion.reversing)
   draw.exposure.resolve(p,dt,motion.turnRate);
  else draw.exposure.reset();
- // A press that beat the hover check needs no new cursor image.
- if(nativeMove.waiting&&!dirty&&pass.visual==VIS_NORMAL&&isRest)return true;
  return paint();
 }
 void tick(){
@@ -844,8 +723,6 @@ void tick(){
  bool down=(GetAsyncKeyState(key)&0x8000)!=0||(lastPress>0&&t-lastPress<.06);
  if(usePixels())inputPanel.refresh(t,down);
  dragStart.observe(current,down,t);
- HWND under=ci.flags==CURSOR_SHOWING?rootWindowAt(ci.ptScreenPos):NULL;
- nativeMove.observe(ci,identify(ci.hCursor),down,under,t,dt);
  trace.poll(ci,down,dragStart.window!=NULL,t);
  if(ci.flags!=CURSOR_SHOWING){
   panelRoute.select(NULL,-1,t);
@@ -859,6 +736,7 @@ void tick(){
   dirty=false;lastPress=-1;return;
  }
  bool changedRole=pass.role!=current;
+ HWND under=rootWindowAt(ci.ptScreenPos);
  updateVisual(current,under,t);
  if(changedRole||trace.lastVisual!=pass.visual){
   trace.line("VISUAL role=%d visual=%d transition=%d keepArrow=%d",current,pass.visual,int(pass.transition(t)),int(dragStart.keepArrow(t)));
@@ -1009,14 +887,10 @@ void settingsPanel(){
 void showMenu(){
  if(menu)return;
  trace.line("TRAY_OPEN");
- if(enabled&&!usePixels()){
-  if(nativeMove.active)dirty=true;
-  nativeMove=NativeMove();pass=Passage();motion=Motion();
-  if(!paint()||!syncRoles(now(),-1,true))pauseFX();
- }
+ if(enabled&&!usePixels()){pass=Passage();motion=Motion();if(!paint()||!syncRoles(now(),-1,true))pauseFX();}
  menu=true;
  HMENU m=CreatePopupMenu();
- AppendMenu(m,MF_STRING|MF_GRAYED,0,L"Waterdrop  ·  5.31_GPT  标题栏预切换版");
+ AppendMenu(m,MF_STRING|MF_GRAYED,0,L"Waterdrop  ·  5.38.1_GPT");
  wchar_t status[100];
  if(!trace.good())lstrcpyW(status,L"日志写入失败");
  else wsprintfW(status,L"%s    ·    已标记 %u 次",enabled?L"正在记录":L"已暂停",trace.markers);
@@ -1041,7 +915,6 @@ void showMenu(){
  if(r==2)settingsPanel();
  if(r==3){trace.mark("tray");tooltip();}
  if((r==5||r==6)&&!switchFormat(r==6)){
-  if(enabled&&usePixels())pauseFX();
   MessageBoxW(win,enabled?L"无法应用所选格式，已恢复原模式。":L"无法恢复光标格式，动效已暂停。",title,MB_ICONWARNING);
  }
  if(r==4){
@@ -1191,7 +1064,7 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR,int){
   DestroyWindow(win);MessageBoxW(NULL,L"启动失败：无法建立系统指针恢复守护进程。请检查安全软件拦截，并重新尝试。",title,MB_ICONWARNING);return 5;
  }
  if(!trace.start(win)){
-  DestroyWindow(win);MessageBoxW(NULL,L"无法创建诊断日志，请将诊断版文件夹放在可写目录中。",title,MB_ICONWARNING);return 8;
+  DestroyWindow(win);MessageBoxW(NULL,L"无法创建日志，请将水滴指针放在可写目录中。",title,MB_ICONWARNING);return 8;
  }
  if(!resumeFX()){
   DestroyWindow(win);MessageBoxW(NULL,L"启动失败：系统光标资源初始化失败。已恢复可恢复的原始光标，请确认桌面已解锁后再试。",title,MB_ICONWARNING);return 5;
