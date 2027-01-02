@@ -489,12 +489,23 @@ struct Draw{
    n=12;for(int i=0;i<n;i++)outline[i]=cross[i];path(outline,n,axis,w);
    double s=1.-.045*clamp1(abs(m.squash));for(int i=0;i<P;i++)points[i]=points[i]*s;
   }else if(role==10){
-   V pen[]={V(-.28,.28),V(-.16,-.10),V(-.14,-.27),V(-.08,-.34),V(.05,-.37),V(.15,-.30),V(.30,.12),V(.27,.22),V(.18,.31),V(-.11,.36)};
-   n=10;for(int i=0;i<n;i++)outline[i]=pen[i];path(outline,n,axis,w,1);
-   int tip=0;double tipScore=points[0].x-points[0].y;
-   for(int i=1;i<P;i++){double score=points[i].x-points[i].y;if(score<tipScore){tip=i;tipScore=score;}}
-   V anchor=points[tip]*-1.;double s=1.-.045*clamp1(abs(m.squash));
-   for(int i=0;i<P;i++)points[i]=(points[i]+anchor)*s;
+   // Draw in nib coordinates. A single, narrow waist separates the rounded
+   // end cap from the shaft, so the silhouette works with all materials.
+   const V pen[]={
+    V(0,0),V(.064,-.029),V(.082,-.029),V(.234,-.090),V(.265,-.094),
+    V(.879,-.094),V(.893,-.038),V(.946,-.038),V(.956,-.094),V(1.059,-.094),
+    V(1.104,-.056),V(1.104,.056),V(1.059,.094),V(.956,.094),V(.946,.038),
+    V(.893,.038),V(.879,.094),V(.265,.094),V(.234,.090),V(.082,.029),
+    V(.064,.029)
+   };
+   const V shaft=V(.68,-.80).norm();
+   path(pen,sizeof(pen)/sizeof(pen[0]),shaft,w,1);
+   double tip=points[0].dot(shaft);
+   for(int i=1;i<P;i++)tip=min(tip,points[i].dot(shaft));
+   // Center the writing point on the shaft, slightly inside the nib.
+   const V origin=shaft*(tip+.65);
+   double press=1.-.045*clamp1(abs(m.squash));
+   for(int i=0;i<P;i++)points[i]=(points[i]-origin)*press;
   }
   double minx=0,miny=0,maxx=0,maxy=0;
   for(int i=0;i<P;i++){minx=min(minx,points[i].x);miny=min(miny,points[i].y);maxx=max(maxx,points[i].x);maxy=max(maxy,points[i].y);}

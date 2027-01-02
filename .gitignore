@@ -16,3 +16,7 @@ backup/
 
 # Built release bundle
 release/
+
+# Owner's local music and generated Python cache
+/BGM.mp3
+/showcase/__pycache__/

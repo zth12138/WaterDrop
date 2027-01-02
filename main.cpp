@@ -3,6 +3,7 @@
 #include "desktop_tile.h"
 #include "invert.h"
 #include "pixel_cursor.h"
+#include "click_ripple.h"
 const wchar_t *cls=L"Waterdrop.Inverted.Cursor.1",*title=L"水滴指针";
 const UINT tray=WM_APP+13;
 const UINT_PTR trayRetryTimer=1;
@@ -19,14 +20,17 @@ bool interactive=false;
 bool enabled=false,owns=false,dirty=true,trail=true,clickFX=true,hot=false,menu=false;
 int sz=0;
 bool outline=false,springFX=true,dragStretch=false;
+bool clickRipple=false,rawButtons=false,primaryHeld=false;
+water::Ripples ripples;
+water::Parameters rippleParams;
 enum Material { Solid=0, Invert=1, Liquid=2 };
 int material=Invert,refraction=70,blur=55;
 bool staticCursor=false;
 PixelCursor pixel;
 bool smoothInvert=true,motionBlur=true;
 bool samplesDesktop(){return material==Liquid||(material==Invert&&smoothInvert);}
-// Native unsmoothed XOR must stay on the system cursor, without capturing
-// the desktop. All alpha materials in B use physical-pixel composition.
+// Native unsmoothed XOR stays on the system cursor without requesting
+// pointer samples. Click waves use their own bounded, transient capture.
 bool usePixels(){return staticCursor&&(material==Solid||samplesDesktop());}
 const char *formatName(){return usePixels()?"CUR_PIXEL":staticCursor?"CUR_XOR":"ANI";}
 DesktopTile desktop;
@@ -34,7 +38,8 @@ LiquidLens lens;
 AlphaInverse alphaInverse;
 double unavailableSince=0;
 // Preview settings share the current material's profile, not its live motion.
-enum ProfileOption { PreviewSpeed=16, PreviewRadius=17, ReturnSpeed=30 };
+enum ProfileOption { PreviewSpeed=16, PreviewRadius=17, ReturnSpeed=30, ClickRipple=37, RippleUnavailable=38,
+                     RippleRange=39, RippleFrequency=40, RippleAmplitude=41, GlassStatus=42 };
 int previewSpeed=1600,previewRadius=60,returnSpeed=100;
 enum SystemOption { OpenOnLaunch=18, HotkeyEnabled, AlwaysOnTop, Acrylic, LoggingEnabled=36 };
 bool openOnLaunch=true,hotkeyEnabled=true,alwaysOnTop=false,acrylic=true;
@@ -76,6 +81,10 @@ void loadProfile(){
  refraction=readProfile(L"GlassRefraction",70,100);
  blur=readProfile(L"GlassBlur",55,100);
  springFX=readProfile(L"Bounce",1,1)!=0;
+ clickRipple=readProfile(L"ClickRipple",0,1)!=0;
+ rippleParams.range=max(50,readProfile(L"RippleRange",100,200));
+ rippleParams.frequency=max(50,readProfile(L"RippleFrequency",100,250));
+ rippleParams.amplitude=max(10,readProfile(L"RippleAmplitude",100,200));
  dragStretch=readProfile(L"DragStretch",0,1)!=0;
  elasticity=max(5,readProfile(L"Elasticity",65,100));
  curve=readProfile(L"Curve",1,2);
@@ -407,6 +416,18 @@ bool installFrame(int i,const Mask &frame){
  r.revision=revision;
  return true;
 }
+// Compare with the last submitted frame, never the previous sample. Small
+// changes can accumulate but a moving contour or hotspot always wins.
+bool sameGlassPixels(const Mask &candidate,const Mask &last){
+ if(candidate.hx!=last.hx||candidate.hy!=last.hy||memcmp(candidate.a,last.a,sizeof(last.a)))return false;
+ for(int i=0;i<N*N;i++){
+  DWORD a=candidate.b[i],b=last.b[i];
+  if(a==b)continue;
+  if((a>>24)!=(b>>24))return false;
+  for(int s=0;s<=16;s+=8)if(abs(int((a>>s)&255)-int((b>>s)&255))>1)return false;
+ }
+ return true;
+}
 bool paint(){
  if(!motion.started)draw.exposure.reset();
  bool resting=!busyFrame();
@@ -438,18 +459,31 @@ bool paint(){
   if(motion.started){
    background=desktop.image((int)motion.prev.x,(int)motion.prev.y,frame,t,refreshHz,
                             pass.moving(t)||motion.speed>2.||motion.pose.amount>.01,unchanged,moving,
-                            !glass&&dragStart.prime,pin);
+                            !glass&&dragStart.prime,pin,glass,motion.vel*(-1.));
    dragStart.prime=false;
   }
   if(!motion.started||background.pixels)unavailableSince=0;
   else if(!unavailableSince)unavailableSince=t;
   bool cacheUsed=false,alignedWindow=false;
   if(glass){
+   if(trace.active&&background.pixels){
+    int route=int(desktop.colorRoute());
+    UINT white=desktop.whiteLevel();
+    hdr::Probe probe=desktop.colorProbe();
+    if(route!=trace.lastColor||white!=trace.lastWhite||probe!=trace.lastProbe){
+     const char *names[]={"gdi","hdr-fp16","gdi-unavailable","gdi-pointer","gdi-format","gdi-white","gdi-wait"};
+     trace.line("GLASS_COLOR path=%s sdrWhiteLevel=%u dxgiSpace=%d mode=%d advanced=%d config=%ld whiteStatus=%ld reportedWhite=%u hr=%08lx",
+                names[route],white,probe.space,probe.mode,probe.enabled,probe.path,probe.whiteStatus,
+                probe.white,(unsigned long)probe.error);
+     trace.lastColor=route;trace.lastWhite=white;trace.lastProbe=probe;
+    }
+   }
    bool reuse=previousLive&&unchanged;
    previousLive=background.pixels!=NULL;
    if(reuse&&owns&&!dirty&&lens.lastWidth==width&&lens.lastOutline==outline&&
       frame.same(lens.geometry))return true;
-   lens.apply(draw,frame,width,outline,background,refraction,blur);
+   lens.apply(draw,frame,width,outline,background,refraction,blur,desktop.surroundings(frame),desktop.transmission());
+   if(trace.active)trace.glassSample(background,frame);
   }else{
    previousLive=false;
    DragOffset drag;
@@ -478,6 +512,7 @@ bool paint(){
   }
  }
  if(owns&&frame.same(lastMask))return true;
+ if(glass&&owns&&!dirty&&resting&&sameGlassPixels(frame,lastMask))return true;
  ++revision;
  trace.frame(frame);
  lastMask=frame;return true;
@@ -565,8 +600,8 @@ bool followPixels(bool raise=false){
 }
 bool syncRoles(double t,int current,bool preload=false){
  if(usePixels()&&(!pixel.ready()||preload||bridges.reset)){
-  if(!pixel.prepare(lastMask,revision,samplesDesktop())){
-   trace.line("PIXEL_PREPARE_FAILED error=%lu sampled=%d",GetLastError(),int(samplesDesktop()));
+  if(!pixel.prepare(lastMask,revision,samplesDesktop()||clickRipple)){
+   trace.line("PIXEL_PREPARE_FAILED error=%lu sampled=%d",GetLastError(),int(samplesDesktop()||clickRipple));
    if(preload)return false;
    // Material change on a system without capture exclusion. Do not let
    // the screen reader feed the pointer back into its own next frame.
@@ -611,11 +646,18 @@ bool syncRoles(double t,int current,bool preload=false){
  }
  // Preserve the title-bar handoff, even if another role is next in line.
  if(current==0&&dragStart.fromArrow&&dragStart.starting(t)&&!syncRole(6))return false;
+ // Every slot remains installed. Avoid spending the visible frame's
+ // budget publishing a moving glass texture to unrelated roles.
+ if(material==Liquid&&(pass.moving(t)||motion.active()||pass.needsFrame(t)||desktop.retained())){
+  bridges.pending=true;
+  return true;
+ }
  // A background sample can change every tick. Rotate through at most two
  // inactive slots per batch, always publishing the newest available frame.
  // Do not leave transient click rings or stretched tails in idle slots.
  bridges.pending=false;
- int budget=t>=bridges.due?2:0;
+ int batch=material==Liquid?1:2;
+ int budget=t>=bridges.due?batch:0;
  if(budget){
   for(int n=0;n<roleCount-1&&budget>0;n++){
    int i=bridges.next;
@@ -624,7 +666,7 @@ bool syncRoles(double t,int current,bool preload=false){
    if(!syncRole(i))return false;
    --budget;
   }
-  if(budget<2)bridges.due=t+.012;
+  if(budget<batch)bridges.due=t+(material==Liquid?.040:.012);
  }
  for(int i=1;i<roleCount;i++)if(staleRole(i)){bridges.pending=true;break;}
  return true;
@@ -661,6 +703,7 @@ void updateVisual(int current,HWND under,double t){
  pass.select(target,current,t);
 }
 void pauseFX(){
+ ripples.stop();
  KillTimer(win,pixelTimer);
  KillTimer(win,releaseRaiseTimer);
  panelRoute=PanelRoute();
@@ -719,6 +762,7 @@ bool resumeFX(){
  arrow=slots[0].handle;
  trace.resume();
  owns=false;enabled=true;motion=Motion();pass=Passage();roleGap=RoleGap();
+ primaryHeld=(GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON)?VK_RBUTTON:VK_LBUTTON)&0x8000)!=0;
  prevTime=checkTime=now();dirty=true;lastPress=-1;
  if(!paint()){pauseFX();return false;}
  if(!publishFormat("resume")){
@@ -771,7 +815,13 @@ void tick(){
  if(showing&&actual<0&&usePixels()&&!cursorImage.useNative(ci.hCursor))current=0;
  V p(ci.ptScreenPos.x,ci.ptScreenPos.y);
  int key=GetSystemMetrics(SM_SWAPBUTTON)?VK_RBUTTON:VK_LBUTTON;
- bool down=(GetAsyncKeyState(key)&0x8000)!=0||(lastPress>0&&t-lastPress<.06);
+ bool pressed=(GetAsyncKeyState(key)&0x8000)!=0;
+ bool down=pressed||(lastPress>0&&t-lastPress<.06);
+ // Fallback only on systems without raw mouse input. The 60 ms extension
+ // used by the cursor spring must never create an extra screen ripple.
+ if(!rawButtons&&clickRipple&&pressed&&!primaryHeld&&showing&&!menu)
+  ripples.press(ci.ptScreenPos,t,chosenWidth(),refreshHz,rippleParams);
+ primaryHeld=pressed;
  dragStart.observe(current,down,t);
  trace.poll(ci,down,dragStart.window!=NULL,t);
  if(!showing){
@@ -849,6 +899,19 @@ int setLogging(bool on){
  tooltip();return int(on);
 }
 int getValue(int id){
+ if(id==GlassStatus){
+  if(!enabled||material!=Liquid)return 0;
+  hdr::Probe p=desktop.colorProbe();
+  if(desktop.colorRoute()==hdr::LinearHDR)return p.white?1:2;
+  if(p.mode==2||p.space==12)return 3;
+  if(p.mode==0||p.space==0)return 4;
+  return 5;
+ }
+ if(id==ClickRipple)return clickRipple;
+ if(id==RippleUnavailable)return int(ripples.unavailable());
+ if(id==RippleRange)return rippleParams.range;
+ if(id==RippleFrequency)return rippleParams.frequency;
+ if(id==RippleAmplitude)return rippleParams.amplitude;
  if(id==LoggingEnabled)return !loggingEnabled?0:trace.good()?1:2;
  if(id==ReturnSpeed)return returnSpeed;
  if(id==PreviewSpeed)return previewSpeed;
@@ -875,7 +938,9 @@ enum PresetAction { PresetState=31, SavePreset, ApplyPreset, ReplacePreset, Clea
 struct PresetField { int id; const wchar_t *key; int lo,hi; };
 const PresetField presetFields[]={
  {1,L"Size",0,5},{2,L"Stretch",0,1},{3,L"Click",0,1},{4,L"Outline",0,1},
- {6,L"Bounce",0,1},{7,L"Elasticity",5,100},
+ {6,L"Bounce",0,1},{7,L"Elasticity",5,100},{ClickRipple,L"ClickRipple",0,1},
+ {RippleRange,L"RippleRange",50,200},{RippleFrequency,L"RippleFrequency",50,250},
+ {RippleAmplitude,L"RippleAmplitude",10,200},
  {8,L"StartSpeed",StretchSettings::minStart,StretchSettings::maxFull-StretchSettings::gap},
  {9,L"FullSpeed",StretchSettings::minStart+StretchSettings::gap,StretchSettings::maxFull},
  {10,L"Curve",0,2},{15,L"DragStretch",0,1},{PreviewSpeed,L"PreviewSpeed",300,4000},
@@ -884,7 +949,7 @@ const PresetField presetFields[]={
  {ReturnSpeed,L"ReturnSpeed",StretchSettings::minReturn,StretchSettings::maxReturn}
 };
 struct Preset {
- int values[ReturnSpeed+1]={};
+ int values[RippleAmplitude+1]={};
  bool used=false,valid=false;
  void capture(){
   for(const auto &field:presetFields)values[field.id]=getValue(field.id);
@@ -901,7 +966,9 @@ struct Preset {
   valid=used;
   if(!used)return;
   for(const auto &field:presetFields){
-   int n=readSetting(field.key,-1,field.hi,section);
+   // A 5.54 preset uses the original pulse. Earlier presets have no wave.
+   int fallback=field.id==ClickRipple?0:field.id>=RippleRange&&field.id<=RippleAmplitude?100:-1;
+   int n=readSetting(field.key,fallback,field.hi,section);
    if(n<field.lo){valid=false;return;}
    values[field.id]=n;
   }
@@ -935,12 +1002,13 @@ struct Preset {
  }
 };
 void activateProfile(int nextMaterial){
+ ripples.stop();
  bool wasSampling=samplesDesktop(),switching=material!=nextMaterial;
  if(wasSampling&&switching)desktop.stop();
  material=nextMaterial;loadProfile();
  if(wasSampling&&!switching&&!samplesDesktop())desktop.stop();
  draw.exposure.reset();
- bridges.reset=true;unavailableSince=0;trace.lastSource=-9;
+ bridges.reset=true;unavailableSince=0;trace.lastSource=trace.lastColor=trace.lastGlass=-9;
  if(motion.started){
   bool held=motion.held;
   motion.reset(motion.prev);motion.held=held;
@@ -986,6 +1054,23 @@ struct PresetBank {
  }
 } presets;
 int setValue(int id,int val){
+ if(id>=RippleRange&&id<=RippleAmplitude){
+  const wchar_t *key=id==RippleRange?L"RippleRange":id==RippleFrequency?L"RippleFrequency":L"RippleAmplitude";
+  int &setting=id==RippleRange?rippleParams.range:id==RippleFrequency?rippleParams.frequency:rippleParams.amplitude;
+  val=max(id==RippleAmplitude?10:50,min(id==RippleFrequency?250:200,val));
+  if(setting!=val&&!saveProfile(key,val))return -1;
+  setting=val;
+  return val;
+ }
+ if(id==ClickRipple){
+  bool on=val!=0;
+  if(clickRipple==on)return on;
+  if(!saveProfile(L"ClickRipple",on))return -1;
+  clickRipple=on;
+  if(usePixels()){bridges.reset=true;dirty=true;interactive=true;}
+  if(!on)ripples.stop();
+  return on;
+ }
  if(id==LoggingEnabled)return setLogging(val!=0);
  if(id>=SavePreset&&id<=ClearPreset)return presets.command(id,val);
  if(id==0){if(enabled!=(val!=0))toggle();return getValue(0);}
@@ -1096,7 +1181,7 @@ void showMenu(){
  if(enabled&&!usePixels()){pass=Passage();roleGap=RoleGap();motion=Motion();if(!paint()||!syncRoles(now(),-1,true))pauseFX();}
  menu=true;
  HMENU m=CreatePopupMenu();
- AppendMenu(m,MF_STRING|MF_GRAYED,0,L"Waterdrop  ·  5.46_GPT");
+ AppendMenu(m,MF_STRING|MF_GRAYED,0,L"Waterdrop  ·  5.58_GPT");
  if(loggingEnabled){
   wchar_t status[100];
   if(!trace.good())lstrcpyW(status,L"诊断日志不可用");
@@ -1178,6 +1263,19 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
     bool swapped=GetSystemMetrics(SM_SWAPBUTTON)!=0;
     if(in.data.mouse.usButtonFlags&(swapped?RI_MOUSE_RIGHT_BUTTON_DOWN:RI_MOUSE_LEFT_BUTTON_DOWN)){
      lastPress=now();trace.raw(true);
+     if(clickRipple&&!menu){
+      CURSORINFO ci={sizeof(ci)};
+      if(GetCursorInfo(&ci)&&ci.flags==CURSOR_SHOWING){
+       // GetMessagePos belongs to this down event. CursorInfo can already
+       // be farther along a fast drag by the time we drain the input queue.
+       DWORD packed=GetMessagePos();
+       POINT hit={short(LOWORD(packed)),short(HIWORD(packed))};
+       if(!MonitorFromPoint(hit,MONITOR_DEFAULTTONULL)||
+          abs(hit.x-ci.ptScreenPos.x)>512||abs(hit.y-ci.ptScreenPos.y)>512)
+        hit=ci.ptScreenPos;
+       ripples.press(hit,lastPress,chosenWidth(),refreshHz,rippleParams);
+      }
+     }
      if(!followPixels(true))pauseFX();
     }
     if(in.data.mouse.usButtonFlags&(swapped?RI_MOUSE_RIGHT_BUTTON_UP:RI_MOUSE_LEFT_BUTTON_UP)){
@@ -1188,7 +1286,7 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
    }
   }
   break;}
- case WM_DISPLAYCHANGE:trace.line("DISPLAY_CHANGE");desktop.stop();refreshMonitor=NULL;readSize();bridges.reset=true;dirty=true;interactive=true;break;
+ case WM_DISPLAYCHANGE:ripples.stop();trace.line("DISPLAY_CHANGE");desktop.stop();refreshMonitor=NULL;readSize();bridges.reset=true;dirty=true;interactive=true;break;
  case WM_SETTINGCHANGE:trace.line("SYSTEM_SETTING_CHANGE");refreshMonitor=NULL;readSize();dirty=true;interactive=true;break;
  case WM_HOTKEY:
   if(w==1&&hot)toggle();
@@ -1266,7 +1364,7 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR,int){
  }
  setShortcut(hotkeyEnabled);
  RAWINPUTDEVICE mouse={1,2,RIDEV_INPUTSINK,win};
- RegisterRawInputDevices(&mouse,1,sizeof(mouse));
+ rawButtons=RegisterRawInputDevices(&mouse,1,sizeof(mouse))!=FALSE;
  if(!startGuard()){
   DestroyWindow(win);MessageBoxW(NULL,L"启动失败：无法建立系统指针恢复守护进程。请检查安全软件拦截，并重新尝试。",title,MB_ICONWARNING);return 5;
  }
@@ -1318,6 +1416,7 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR,int){
    interactive=false;
    tick();
    double after=now();
+   if(trace.active)trace.glassTiming(t,after);
    if(trace.detailed()&&(after-t>.004||t-scheduled>.008))
     trace.line("TIMING tick_us=%.0f late_us=%.0f",(after-t)*1.e6,(t-scheduled)*1.e6);
    if(motion.active()||pass.needsFrame(after)){

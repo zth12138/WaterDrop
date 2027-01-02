@@ -1,8 +1,39 @@
 #include "shape.h"
 #include "liquid.h"
 #include "invert.h"
+#include "water_wave.h"
+#include <vector>
+// Same scanline, same input RGB. The left corner is intentionally empty:
+// it is occupied by Windows' own pointer when the user points at it.
+static V comparisonPlate(unsigned *pixels,int width,int height,double size){
+ int y0=int(round(.50*height-size*.5));
+ int xs[]={int(round(.265*width-size*.5)),int(round(.735*width-size*.5))};
+ for(int y=0;y<height;y++){
+  double f=(y+.5)/height;
+  double up=1.-smooth((f-.12)/.26),down=smooth((f-.61)/.31);
+  double band=(y-y0)/max(1.,size);
+  double line=smooth((1.7-fabs(band-.33)*size)/1.1);
+  double dark=smooth((1.7-fabs(band-.72)*size)/1.1);
+  GlassRGB c=GlassRGB(105,167,227)*(1.f-float(up+down))+GlassRGB(216,235,251)*float(up)+GlassRGB(19,39,71)*float(down);
+  c=c*float(1.-line*.68-dark*.78)+GlassRGB(245,251,255)*float(line*.68)+GlassRGB(20,54,113)*float(dark*.78);
+  fill(pixels+y*width,pixels+(y+1)*width,c.rgba(1.f));
+ }
+ int arm=max(8,int(round(width*.025))),stroke=max(1,int(round(width*.0035)));
+ for(int x:xs)for(int j=0;j<arm;j++)for(int i=0;i<arm;i++){
+  int xx=x+i,yy=y0+j;
+  if((i<stroke||j<stroke)&&xx>=0&&yy>=0&&xx<width&&yy<height)pixels[yy*width+xx]=0xffffffff;
+ }
+ return V(xs[1],y0);
+}
 // Render the demonstration with the same geometry and compositing as the cursor.
 extern "C" __declspec(dllexport) int preview(unsigned *pixels,int width,int height,int *v,double t,double dt,double dpi,int mode) {
+ // Mode 5 retains 5.54 defaults for clients with a shorter state array.
+ // Mode 7 demonstrates interference. Mode 8 additionally supplies actual
+ // preview clicks after the 42 standard settings, in physical stage pixels.
+ bool pair=mode==7,manual=mode==8;
+ bool customWave=mode==6||pair||manual;
+ bool ripple=mode==5||customWave;
+ if(ripple)mode=2;
  static Motion m;
  static Draw d;
  static Mask frame;
@@ -11,6 +42,27 @@ extern "C" __declspec(dllexport) int preview(unsigned *pixels,int width,int heig
  static V cursor;
  double previewScale=width/(420.*max(.5,dpi));
  if(t<=0){m=Motion();cursor=V(width*.28,height*.56);d.exposure.reset();}
+ if(mode==9){
+  cursor=comparisonPlate(pixels,width,height,v[11]*previewScale);
+  m.reset(cursor);
+ }
+ water::Parameters params;
+ if(customWave)params=water::Parameters(max(50,min(200,v[39])),max(50,min(250,v[40])),max(10,min(200,v[41])));
+ double scale=water::sizeFor(v[11])*previewScale;
+ const double first=.035,second=.205;
+ V a0(width*.28,height*.56),a1=a0;
+ int taps=manual?max(0,min(int(water::Field::Capacity),v[42])):0;
+ double tapped=first;
+ if(pair){
+  double span=min(width*.48,114.*scale*params.range*.01);
+  a1=a0+V(span,-.22*span);
+  double u=water::ease((t-.096)/.105)-water::ease((t-.59)/.30);
+  cursor=a0+(a1-a0)*u+V(0,-.32*span*u*(1.-u));
+ }else if(taps){
+  const int *hit=v+43+7*(taps-1);
+  cursor=V(hit[0],hit[1]);tapped=hit[2]*.001;
+  if((cursor-m.prev).mag()>.5)m.reset(cursor);
+ }
  bool animate=mode==1||mode==3||mode==4;
  bool expose=v[5]==0&&v[29]&&animate;
  auto advance=[&](bool down,double elapsed){
@@ -49,7 +101,8 @@ extern "C" __declspec(dllexport) int preview(unsigned *pixels,int width,int heig
    else if(u>1.-ramp){double x=(1.-u)/ramp;u=1.-ramp*x*x*(2.-x);}
    cursor=zFrom[edge]*(1.-u)+zTo[edge]*u;
   }
- } bool press=mode==2&&t>=.035&&t<.112;
+ }
+ bool press=mode==2&&((t>=tapped&&t<tapped+.077)||(pair&&t>=second&&t<second+.077));
 
  double stepDt=max(.0001,min(.060,dt));
  V delta=cursor-m.prev;
@@ -124,8 +177,30 @@ extern "C" __declspec(dllexport) int preview(unsigned *pixels,int width,int heig
  }
  int ox=(int)round(cursor.x)-frame.hx,oy=(int)round(cursor.y)-frame.hy;
  if(mode==1&&t>=1.55){ox=(int)round(width*.5-min(width*.36,height*.25))-frame.hx;oy=(int)round(height*.54-min(width*.36,height*.25))-frame.hy;}
+ if(ripple){
+  static water::Field field;
+  field.count=0;
+  if(manual){
+   for(int i=0;i<taps;i++){
+    const int *hit=v+43+7*i;
+    field.add(hit[0],hit[1],t-hit[2]*.001,water::sizeFor(hit[3])*previewScale,
+              water::Parameters(hit[4],hit[5],hit[6]));
+   }
+  }else{
+   field.add(int(round(a0.x)),int(round(a0.y)),t-first,scale,params);
+   if(pair)field.add(int(round(a1.x)),int(round(a1.y)),t-second,scale,params);
+  }
+  if(field.count){
+   static std::vector<unsigned> original;
+   original.assign(pixels,pixels+width*height);
+   field.draw(original.data(),width,width,height,0,0,pixels,width,false);
+  }
+ }
  // Sample the intact preview buffer before any part of the cursor is painted.
- if(liquid)glass.apply(d,frame,v[11]*previewScale,v[4],GlassImage(pixels,width,height,ox,oy),v[22],v[23]);
+ if(liquid){
+  GlassImage scene(pixels,width,height,ox,oy);
+  glass.apply(d,frame,v[11]*previewScale,v[4],scene,v[22],v[23],scene);
+ }
  if(smoothInverse)alphaInverse.apply(d,frame,v[4],GlassImage(pixels,width,height,ox,oy));
  for(int y=0;y<N;y++)for(int x=0;x<N;x++){
   int xx=ox+x,yy=oy+y,k=y*N+x;

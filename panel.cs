@@ -15,8 +15,8 @@ using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Windows.Interop;
 using Microsoft.Win32;
-[assembly:AssemblyVersion("5.46.0.0")]
-[assembly:AssemblyInformationalVersion("5.46_GPT")]
+[assembly:AssemblyVersion("5.58.0.0")]
+[assembly:AssemblyInformationalVersion("5.58_GPT")]
 [assembly:AssemblyProduct("Waterdrop")]
 class PanelApp {
  [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd,int attr,ref int value,int bytes);
@@ -42,7 +42,7 @@ class PanelApp {
  }
  readonly bool[] colorBackdrop=new bool[3];
  bool scenery{get{return colorBackdrop[v[Material]];}set{colorBackdrop[v[Material]]=value;}}
- bool textured{get{return v[Material]==Invert||v[Material]==Liquid;}}
+ bool textured{get{return v[Material]==Invert||v[Material]==Liquid||v[ClickRipple]==1;}}
  Brush glassWash;
  bool refreshPending;
  void ApplyMaterial(){
@@ -93,10 +93,18 @@ class PanelApp {
  // Indices match the main process IPC and the native preview state.
  const int OpenOnLaunch=18,HotkeyEnabled=19,AlwaysOnTop=20,Acrylic=21,LoggingEnabled=36;
  const int Material=5,Invert=1,Liquid=2,Refraction=22,GlassBlur=23,NoDesktop=24,SmoothInvert=25;
- const int MotionBlur=29,ReturnSpeed=30;
+ const int MotionBlur=29,ReturnSpeed=30,ClickRipple=37,RippleUnavailable=38;
+ const int RippleRange=39,RippleFrequency=40,RippleAmplitude=41;
+ const int GlassStatus=42;
+ bool compareGlass;
+ int glassRoute;
+ readonly string[] glassRoutes={"指针已暂停","HDR 浮点取色","HDR 浮点 · 估算白电平","HDR 兼容取色","SDR 取色","检测中或兼容取色"};
  const int ReturnPreview=4;
+ const int ManualWaves=8,TapLimit=16,TapStride=7;
+ readonly int[] waveState=new int[43+TapLimit*TapStride];
+ double lastTap;
  static readonly string[] Materials={"纯色","背景反色","液态玻璃"};
- readonly int[] v={1,0,1,1,0,1,1,65,1100,2400,1,54,54,1,0,0,1600,60,1,1,0,1,70,55,0,1,0,0,1,1,100};
+ readonly int[] v={1,0,1,1,0,1,1,65,1100,2400,1,54,54,1,0,0,1600,60,1,1,0,1,70,55,0,1,0,0,1,1,100,0,0,0,0,0,0,0,0,100,100,100};
  Dictionary<int,CheckBox> check=new Dictionary<int,CheckBox>();
  Dictionary<int,Slider> slide=new Dictionary<int,Slider>();
  Dictionary<int,List<RadioButton>> radios=new Dictionary<int,List<RadioButton>>();
@@ -129,7 +137,7 @@ class PanelApp {
  }
  void Read(){
   for(int i=0;i<v.Length;i++){
-   if(i>=26&&i<=28)continue; // Retired diagnostics and display controls. Keep preview indices stable.
+   if((i>=26&&i<=28)||(i>=31&&i<=36))continue; // Commands and diagnostics have separate handlers.
    int r=Call(i);if(r>=0)v[i]=r;
   }
  }
@@ -163,7 +171,7 @@ class PanelApp {
   }
   ShowValues();
   if(key==Material&&r>=0)Start(0);
-  else if(key==7||key==6||key==3)Start(2);
+  else if(key==7||key==6||key==3||key==ClickRipple)Start(2);
   else if(key==10||key==2)Start(1);
   else if(mode==0)Render(0,.006);
  }
@@ -175,10 +183,10 @@ class PanelApp {
   Slider s=W<Slider>(name);slide[k]=s;
   s.ValueChanged+=delegate{Set(k,(int)Math.Round(s.Value));};
   if(k==Refraction||k==GlassBlur||k==16||k==17)return;
-  int effect=k==7?2:k==ReturnSpeed?ReturnPreview:1;
+  int effect=(k==7||(k>=RippleRange&&k<=RippleAmplitude))?2:k==ReturnSpeed?ReturnPreview:1;
   s.PreviewMouseLeftButtonUp+=delegate{Start(effect);};
   s.PreviewKeyUp+=delegate(object sender,KeyEventArgs e){
-   if(e.Key==Key.Right||e.Key==Key.Left||e.Key==Key.Home||e.Key==Key.End||e.Key==Key.PageUp||e.Key==Key.PageDown)Start(effect);
+   if(e.Key==Key.Right||e.Key==Key.Left||e.Key==Key.Up||e.Key==Key.Down||e.Key==Key.Home||e.Key==Key.End||e.Key==Key.PageUp||e.Key==Key.PageDown)Start(effect);
   };
  }
  void Group(int k,string name,string[] items){
@@ -188,7 +196,7 @@ class PanelApp {
    int option=i;
    var rb=new RadioButton{GroupName=name,Content=items[i]};
    AutomationProperties.SetName(rb,(k==1?"箭头大小 ":k==Material?"指针材质 ":"响应曲线 ")+items[i]);
-   if(k==Material)rb.ToolTip=new[]{"深色填充和浅色描边","开启平滑边缘时在本机逐像素反色，关闭后使用系统反色","在本机实时读取指针附近的桌面，产生折射和模糊，不保存画面"}[i];
+   if(k==Material)rb.ToolTip=new[]{"深色填充和浅色描边","开启平滑边缘时在本机逐像素反色，关闭后使用系统反色","用指针下方的画面模拟折射，周围窗口的亮度和颜色影响反光，仅在本机内存处理"}[i];
    if(k==10){
     var row=new StackPanel{Orientation=Orientation.Horizontal};
     var path=new System.Windows.Shapes.Path{Stroke=Brushes.Black,StrokeThickness=1.6,
@@ -205,13 +213,24 @@ class PanelApp {
   FrameworkElement p=W<FrameworkElement>(id);p.Opacity=on?1:.42;p.IsEnabled=on;
  }
  string IdleHelp(){
-  if(v[0]==0)return "指针已暂停，仍可播放预览";
-  if(v[Material]==Liquid)return v[NoDesktop]==1?"暂时无法读取桌面，已使用半透明指针":"移过线条或文字，观察玻璃折射";
+  if(compareGlass)return "指针尖对准左侧白角 · "+glassRoutes[glassRoute];
+  if(v[0]==0)return v[ClickRipple]==1?"指针已暂停，连续点击不同位置观察水波相遇":"指针已暂停，单击此处预览点击效果";
+  if(v[ClickRipple]==1&&v[RippleUnavailable]==1)return "当前桌面无法显示折射涟漪，可在此预览";
+  if(v[Material]==Liquid)return v[NoDesktop]==1?"暂时无法读取桌面，已使用半透明指针":"移过明暗交界，观察水滴的反光和折射";
   if(v[Material]==Invert&&v[SmoothInvert]==1&&v[NoDesktop]==1)return "暂时无法取色，已使用浅边深色指针";
   return "";
  }
+ void ReadColorRoute(){
+  int status=offline?0:Call(GlassStatus);
+  if(status<0||status>=glassRoutes.Length)status=5;
+  if(status!=glassRoute){glassRoute=status;Text("Help",IdleHelp());}
+ }
  void BackdropStyle(){
+  if(v[Material]!=Liquid)compareGlass=false;
+  W<Button>("CompareColor").Visibility=v[Material]==Liquid?Visibility.Visible:Visibility.Collapsed;
+  W<Button>("CompareColor").Content=compareGlass?"退出对照":"同色对照";
   W<Button>("Backdrop").ToolTip=scenery?(textured?"切换到线条背景":"切换到亚克力背景"):"切换到彩色背景";
+  if(compareGlass)W<Button>("Backdrop").ToolTip="返回预览背景";
   var ink=scenery||textured?Brushes.White:Brushes.Black;
   W<TextBlock>("Speed").Foreground=ink;
   W<TextBlock>("SpeedUnit").Foreground=ink;
@@ -236,6 +255,10 @@ class PanelApp {
   Text("LowText",v[8]+" px/s");Text("HighText",v[9]+" px/s");
   Text("ReturnText",(v[ReturnSpeed]/100.0).ToString("0.00")+"×");
   Text("ForceText",v[7]+"%");
+  Text("RippleRangeText",v[RippleRange]+"%");
+  Text("RippleFrequencyText",(v[RippleFrequency]/100.0).ToString("0.00")+"×");
+  Text("RippleAmplitudeText",v[RippleAmplitude]+"%");
+  EnablePart("WaveControls",v[ClickRipple]==1);
   EnablePart("Movement",v[2]==1);EnablePart("Force",v[6]==1);
   updating=false;
   ShowPresets();
@@ -331,7 +354,8 @@ class PanelApp {
   // Allow a 1100 px/s lower bound even when the old upper bound was very low.
   if(v[9]<1300)Set(9,2400);
   for(int j=1;j<defaults.Length;j++)if(j!=Material)Set(j,defaults[j]);
-  Set(15,0);Set(16,1600);Set(17,60);Set(ReturnSpeed,100);
+  Set(15,0);Set(16,1600);Set(17,60);Set(ReturnSpeed,100);Set(ClickRipple,0);
+  Set(RippleRange,100);Set(RippleFrequency,100);Set(RippleAmplitude,100);
   if(v[Material]==Invert)Set(SmoothInvert,1);
   else if(v[Material]==Liquid){Set(Refraction,70);Set(GlassBlur,55);}
   else Set(MotionBlur,1);
@@ -364,7 +388,7 @@ class PanelApp {
   target.Render(dv);target.CopyPixels(bg,width*4,0);
   bmp=new WriteableBitmap(width,height,96,96,PixelFormats.Bgra32,null);
   W<Image>("Artwork").Source=bmp;
-  Start(mode);
+  Start(mode==ManualWaves?0:mode);
  }
  // Fine contrasting curves make displacement readable even at small cursor sizes.
  int[] GlassField(){
@@ -392,11 +416,35 @@ class PanelApp {
   PresentationSource source=PresentationSource.FromVisual(window);
   return source!=null&&source.CompositionTarget!=null?source.CompositionTarget.TransformToDevice.M11:1.25;
  }
+ // Keep one clock for successive clicks in the paused preview. Store the
+ // size and wave settings with each tap, just like the desktop worker.
+ void TapPreview(Point p,Grid stage){
+  if(width<2||height<2||stage.ActualWidth<=0||stage.ActualHeight<=0)return;
+  bool begin=mode!=ManualWaves;
+  int ms=begin?0:(int)clock.ElapsedMilliseconds;
+  int count=begin?0:waveState[42],skip=0;
+  while(skip<count&&ms-waveState[45+skip*TapStride]>=640)skip++;
+  if(skip!=0){
+   count-=skip;
+   Array.Copy(waveState,43+skip*TapStride,waveState,43,count*TapStride);
+  }
+  if(count==TapLimit)return;
+  int k=43+count*TapStride;
+  waveState[42]=count+1;
+  waveState[k]=(int)Math.Round(p.X*width/stage.ActualWidth);
+  waveState[k+1]=(int)Math.Round(p.Y*height/stage.ActualHeight);
+  waveState[k+2]=ms;waveState[k+3]=v[11];
+  waveState[k+4]=v[RippleRange];waveState[k+5]=v[RippleFrequency];waveState[k+6]=v[RippleAmplitude];
+  lastTap=ms*.001;
+  if(begin)Start(ManualWaves);
+ }
  void Render(double t,double dt){
   if(bmp==null)return;
   Array.Copy(scenery?bg:(textured?GlassField():blank),frame,bg.Length);
-  int speed=0;
-  speed=preview(frame,width,height,v,t,Math.Max(0.0,dt),PreviewDpi(),mode);
+  int[] state=v;
+  if(mode==ManualWaves){Array.Copy(v,waveState,v.Length);state=waveState;}
+  int scene=compareGlass&&mode==0?9:mode==2&&v[ClickRipple]==1?7:mode;
+  int speed=preview(frame,width,height,state,t,Math.Max(0.0,dt),PreviewDpi(),scene);
   // Only the small pointer is drawn on the transparent test area. The system
   // cursor uses its own desktop samples when the mouse enters the stage.
   if(!scenery&&!textured)for(int i=0;i<frame.Length;i++)if(frame[i]==keyPixel)frame[i]=0;
@@ -404,6 +452,7 @@ class PanelApp {
   if(mode!=0||!hover)Text("Speed",speed.ToString());
  }
  string PreviewHelp(){
+  if(mode==2&&v[ClickRipple]==1)return "点击涟漪 · 观察两道水波交错时的折射";
   if(mode==1)return "大方形 + Z 形对角线路径";
   if(mode==3)return "圆周调试 · "+v[16]+" px/s · 半径 "+v[17]+" px";
   if(mode==ReturnPreview)return "松开滑块后，观察水滴停下时的回弹";
@@ -426,6 +475,7 @@ class PanelApp {
   double t=clock.Elapsed.TotalSeconds;
   // Let the slowest return finish before resetting the demonstration.
   double duration=mode==ReturnPreview?Math.Max(.95,.45+20.0/v[ReturnSpeed]):playDuration;
+  if(mode==ManualWaves)duration=lastTap+.95;
   if(mode!=3&&t>=duration){
    Render(duration,.001);
    Start(0);
@@ -450,7 +500,14 @@ class PanelApp {
  int checks=0;
  void Poll(){
   if(!Connected()){window.Close();return;}
+  if(compareGlass&&mode==0&&checks%6==0)ReadColorRoute();
   if((loggingState==1||loggingState<0)&&(inSystem||diagnostic!=null)&&checks%30==0)RefreshLogging();
+  if(v[ClickRipple]==1&&checks%10==0){
+   int missing=Call(RippleUnavailable);
+   if(missing>=0&&missing!=v[RippleUnavailable]){
+    v[RippleUnavailable]=missing;if(mode==0)Text("Help",IdleHelp());
+   }
+  }
   if(checks%10==0&&(v[Material]==Liquid||(v[Material]==Invert&&v[SmoothInvert]==1))){
    int missing=Call(NoDesktop);
    if(missing>=0&&missing!=v[NoDesktop]){
@@ -597,11 +654,12 @@ class PanelApp {
    catch(Exception){Text("Status","无法打开程序文件夹");}
   };
   window.Activated+=delegate{if(inSystem)RefreshStartup();};
-  Toggle(0,"Run");Toggle(2,"Stretch");Toggle(3,"Ripple");Toggle(4,"Outline");Toggle(6,"Bounce");Toggle(15,"DragStretch");
+  Toggle(0,"Run");Toggle(2,"Stretch");Toggle(3,"ClickRing");Toggle(ClickRipple,"ClickRipple");Toggle(4,"Outline");Toggle(6,"Bounce");Toggle(15,"DragStretch");
   Toggle(SmoothInvert,"SmoothInvert");
   Toggle(MotionBlur,"UseMotionBlur");
   SliderLink(7,"Elastic");SliderLink(8,"Low");SliderLink(9,"High");
   SliderLink(ReturnSpeed,"ReturnSpeed");
+  SliderLink(RippleRange,"RippleRange");SliderLink(RippleFrequency,"RippleFrequency");SliderLink(RippleAmplitude,"RippleAmplitude");
   SliderLink(Refraction,"Refraction");SliderLink(GlassBlur,"GlassBlur");
   Group(Material,"Materials",Materials);
   Group(1,"Sizes",new[]{"自动","36","45","54","63","72"});
@@ -612,7 +670,13 @@ class PanelApp {
   W<Grid>("Header").MouseLeftButtonDown+=delegate(object s,MouseButtonEventArgs e){
    if(e.LeftButton==MouseButtonState.Pressed&&!e.Handled)window.DragMove();
   };
+  W<Button>("CompareColor").Click+=delegate{
+   compareGlass=!compareGlass;
+   if(compareGlass)ReadColorRoute();
+   BackdropStyle();Start(0);
+  };
   W<Button>("Backdrop").Click+=delegate{
+   if(compareGlass){compareGlass=false;BackdropStyle();Start(0);return;}
    scenery=!scenery;
    BackdropStyle();
    if(mode==0)Render(0,.006);
@@ -624,7 +688,11 @@ class PanelApp {
   W<Button>("Reset").Click+=delegate{Reset();};
   W<Grid>("Stage").MouseEnter+=delegate{hover=true;if(mode==0)Start(0);};
   W<Grid>("Stage").MouseLeave+=delegate{hover=false;if(mode==0)Start(0);};
-  W<Grid>("Stage").MouseLeftButtonDown+=delegate{if(mode==1)Start(0);};
+  W<Grid>("Stage").MouseLeftButtonDown+=delegate(object sender,MouseButtonEventArgs e){
+   if(v[0]==0&&mode!=3&&v[ClickRipple]==1)TapPreview(e.GetPosition((Grid)sender),(Grid)sender);
+   else if(v[0]==0&&mode!=3)Start(2);
+   else if(mode==1)Start(0);
+  };
 
   window.PreviewKeyDown+=delegate(object s,KeyEventArgs e){
    if(e.Key==Key.Escape){

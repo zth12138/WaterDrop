@@ -189,6 +189,9 @@
      <TextBlock Text="实时预览" FontSize="26" FontWeight="SemiBold" Foreground="#101821"/>
      <TextBlock x:Name="Help" Foreground="#34343D" FontSize="14" Margin="0,7,0,0"/>
     </StackPanel>
+    <Button x:Name="CompareColor" Visibility="Collapsed" Content="同色对照" AutomationProperties.Name="切换玻璃同色对照"
+            ToolTip="在相同底色上对比系统指针和预览，查看当前屏幕的取色方式" Height="34" VerticalAlignment="Top"
+            HorizontalAlignment="Right" Margin="0,22,58,0" FontSize="13" Background="#ADFFFFFF" Padding="13,0"/>
     <Button x:Name="Backdrop" AutomationProperties.Name="切换预览背景" ToolTip="切换到彩色背景" Height="34" Width="34" VerticalAlignment="Top" HorizontalAlignment="Right" Margin="0,22,16,0" Background="#75FFFFFF" Padding="0">
      <Grid Width="18" Height="18">
       <Path Stroke="#242428" StrokeThickness="1.35" StrokeLineJoin="Round" Data="M3,2 H15 Q17,2 17,4 V14 Q17,16 15,16 H3 Q1,16 1,14 V4 Q1,2 3,2 Z M1,13 L6,8 L11,13 M10,12 L13,9 L17,13"/>
@@ -216,21 +219,21 @@
        <StackPanel Orientation="Horizontal"><Path Stroke="#575757" StrokeThickness="1.2" StrokeLineJoin="Round" Data="M1,1 L1,5 L5,5 M1,5 A6,6 0 1 1 2,10" VerticalAlignment="Center"/><TextBlock Text="重置当前材质" Margin="7,0,0,0"/></StackPanel>
       </Button>
      </Grid>
-     <Grid Height="36" Margin="0,8,0,0" ToolTip="每种材质分别保存外观、动效和调试参数">
+     <Grid Height="33" Margin="0,2,0,0" ToolTip="每种材质分别保存外观、动效和调试参数">
       <TextBlock Text="指针材质" Style="{StaticResource Label}"/>
       <Border Background="#0E161427" CornerRadius="11" Padding="3" HorizontalAlignment="Right" Width="332">
        <UniformGrid x:Name="Materials" Rows="1"/>
       </Border>
      </Grid>
-     <Grid x:Name="SolidControls" Visibility="Collapsed" Height="36" Margin="0,4,0,0">
+     <Grid x:Name="SolidControls" Visibility="Collapsed" Height="33" Margin="0,2,0,0">
       <TextBlock Text="动态模糊" Style="{StaticResource Label}"/>
       <CheckBox x:Name="UseMotionBlur" AutomationProperties.Name="纯色动态模糊" ToolTip="沿移动轨迹添加短拖影，保持指针前缘清晰。低速和静止时自动消失。"/>
      </Grid>
-     <Grid x:Name="GlassControls" Visibility="Collapsed" Height="36" Margin="0,4,0,0">
+     <Grid x:Name="GlassControls" Visibility="Collapsed" Height="33" Margin="0,2,0,0">
       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="26"/><ColumnDefinition/></Grid.ColumnDefinitions>
       <Grid>
        <TextBlock Text="折射" Style="{StaticResource Label}"/>
-       <Slider x:Name="Refraction" Margin="40,0,47,0" Minimum="0" Maximum="100" TickFrequency="1" SmallChange="1" LargeChange="10" AutomationProperties.Name="玻璃折射强度" ToolTip="控制玻璃边缘弯折背景的程度"/>
+       <Slider x:Name="Refraction" Margin="40,0,47,0" Minimum="0" Maximum="100" TickFrequency="1" SmallChange="1" LargeChange="10" AutomationProperties.Name="玻璃折射强度" ToolTip="调节背景弯折和水滴内侧的聚光强度"/>
        <TextBlock x:Name="RefractionText" Style="{StaticResource Num}"/>
       </Grid>
       <Grid Grid.Column="2">
@@ -239,49 +242,66 @@
        <TextBlock x:Name="BlurText" Style="{StaticResource Num}"/>
       </Grid>
      </Grid>
-     <Grid x:Name="InvertControls" Visibility="Collapsed" Height="36" Margin="0,4,0,0">
+     <Grid x:Name="InvertControls" Visibility="Collapsed" Height="33" Margin="0,2,0,0">
       <TextBlock Text="平滑边缘" Style="{StaticResource Label}"/>
       <TextBlock Text="本地取色，不保存画面" FontSize="12" Foreground="#666671" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,58,0"/>
-      <CheckBox x:Name="SmoothInvert" AutomationProperties.Name="平滑反色边缘" ToolTip="在本机逐像素反色，用透明度平滑边缘。关闭后使用系统反色并停止取色。"/>
+      <CheckBox x:Name="SmoothInvert" AutomationProperties.Name="平滑反色边缘" ToolTip="在本机逐像素反色，用透明度平滑边缘。关闭后使用系统反色。点击涟漪单独取色。"/>
      </Grid>
-     <Grid Height="32" Margin="0,1,0,0"><TextBlock Text="箭头大小" Style="{StaticResource Label}"/><TextBlock x:Name="SizeText" Style="{StaticResource Num}"/></Grid>
-     <Border Background="#0E161427" CornerRadius="11" Padding="3" Margin="0,1,0,4"><UniformGrid x:Name="Sizes" Rows="1"/></Border>
-     <Grid Height="36"><TextBlock Text="增强轮廓" Style="{StaticResource Label}"/><CheckBox x:Name="Outline" AutomationProperties.Name="增强轮廓"/></Grid>
-     <Border Style="{StaticResource Rule}" Margin="0,6,0,6"/>
-     <Grid Height="32"><TextBlock Text="移动拉伸" Style="{StaticResource Heading}"/><CheckBox x:Name="Stretch" AutomationProperties.Name="移动拉伸"/></Grid>
+     <Grid Height="29"><TextBlock Text="箭头大小" Style="{StaticResource Label}"/><TextBlock x:Name="SizeText" Style="{StaticResource Num}"/></Grid>
+     <Border Background="#0E161427" CornerRadius="11" Padding="3" Margin="0,1,0,2"><UniformGrid x:Name="Sizes" Rows="1"/></Border>
+     <Grid Height="33"><TextBlock Text="增强轮廓" Style="{StaticResource Label}"/><CheckBox x:Name="Outline" AutomationProperties.Name="增强轮廓"/></Grid>
+     <Border Style="{StaticResource Rule}" Margin="0,5,0,4"/>
+     <Grid Height="32">
+      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="32"/><ColumnDefinition/></Grid.ColumnDefinitions>
+      <Grid><TextBlock Text="移动拉伸" Style="{StaticResource Heading}"/><CheckBox x:Name="Stretch" AutomationProperties.Name="移动拉伸"/></Grid>
+      <Grid Grid.Column="2"><TextBlock Text="按住左键时拉伸" Style="{StaticResource Label}"/><CheckBox x:Name="DragStretch" AutomationProperties.Name="按住左键移动时拉伸" ToolTip="开启后，按住左键移动时继续拉伸"/></Grid>
+     </Grid>
      <StackPanel x:Name="Movement">
-      <Grid Height="34" Margin="0,5,0,0">
+      <Grid Height="31" Margin="0,2,0,0">
        <TextBlock Text="开始拉伸" Style="{StaticResource Label}"/>
        <Slider x:Name="Low" Margin="116,0,84,0" Minimum="50" Maximum="9800" TickFrequency="50" SmallChange="50" LargeChange="250" ToolTip="从这个速度开始拉伸。想调到更高速度，可先提高「完全拉伸」。" AutomationProperties.Name="开始拉伸速度，像素每秒"/>
        <TextBlock x:Name="LowText" Style="{StaticResource Num}"/>
       </Grid>
-      <Grid Height="34">
+      <Grid Height="31">
        <TextBlock Text="完全拉伸" Style="{StaticResource Label}"/>
        <Slider x:Name="High" Margin="116,0,84,0" Minimum="250" Maximum="10000" TickFrequency="50" SmallChange="50" LargeChange="250" ToolTip="达到这个速度时，目标拉伸量为 100%。须比开始拉伸至少高 200 px/s。" AutomationProperties.Name="完全拉伸速度，像素每秒"/>
        <TextBlock x:Name="HighText" Style="{StaticResource Num}"/>
       </Grid>
-      <Grid Height="34">
+      <Grid Height="31">
        <TextBlock Text="回弹速度" Style="{StaticResource Label}"/>
        <Slider x:Name="ReturnSpeed" Margin="116,0,84,0" Minimum="10" Maximum="400" TickFrequency="5" SmallChange="5" LargeChange="25" AutomationProperties.Name="拉伸回弹速度，百分比" ToolTip="向右调，减速或停下时尾巴收得更快。1.00× 为原速，不影响点击和急转。"/>
        <TextBlock x:Name="ReturnText" Style="{StaticResource Num}"/>
       </Grid>
-      <Grid Margin="0,5,0,0"><TextBlock Text="响应曲线" ToolTip="控制开始与完全拉伸之间，同一移动速度对应的目标拉伸量。" Style="{StaticResource Label}"/>
+      <Grid Margin="0,3,0,0"><TextBlock Text="响应曲线" ToolTip="控制开始与完全拉伸之间，同一移动速度对应的目标拉伸量。" Style="{StaticResource Label}"/>
        <Border Background="#0E161427" CornerRadius="11" Padding="3" HorizontalAlignment="Right" Width="332"><UniformGrid x:Name="Curves" Rows="1"/></Border>
       </Grid>
      </StackPanel>
-     <Border Style="{StaticResource Rule}" Margin="0,6,0,6"/>
+     <Border Style="{StaticResource Rule}" Margin="0,5,0,4"/>
      <Grid Height="32"><TextBlock Text="点击回弹" Style="{StaticResource Heading}"/><CheckBox x:Name="Bounce" AutomationProperties.Name="点击回弹"/></Grid>
-      <Grid x:Name="Force" Height="34" Margin="0,5,0,0">
+      <Grid x:Name="Force" Height="31" Margin="0,3,0,0">
        <TextBlock Text="弹性强度" Style="{StaticResource Label}"/>
        <Slider x:Name="Elastic" Margin="116,0,84,0" Minimum="5" Maximum="100" TickFrequency="5" SmallChange="5" LargeChange="10" AutomationProperties.Name="弹性强度"/>
        <TextBlock x:Name="ForceText" Style="{StaticResource Num}"/>
       </Grid>
-     <Grid Margin="0,3,0,0" Height="36">
-      <Grid.ColumnDefinitions><ColumnDefinition Width="1*"/><ColumnDefinition Width="1.2*"/></Grid.ColumnDefinitions>
-      <Grid><TextBlock Text="点击波纹" Style="{StaticResource Label}"/><CheckBox x:Name="Ripple" AutomationProperties.Name="点击波纹"/></Grid>
-      <Grid Grid.Column="1" Margin="8,0,0,0"><TextBlock Text="按住左键时拉伸" Style="{StaticResource Label}"/><CheckBox x:Name="DragStretch" AutomationProperties.Name="按住左键移动时拉伸" ToolTip="开启后，按住左键移动时继续拉伸"/></Grid>
+     <Grid Margin="0,2,0,0" Height="33">
+      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="32"/><ColumnDefinition/></Grid.ColumnDefinitions>
+      <Grid ToolTip="在指针周围显示一圈渐隐的细线，可与涟漪同时使用。"><TextBlock Text="点击圆环" Style="{StaticResource Label}"/><CheckBox x:Name="ClickRing" AutomationProperties.Name="点击圆环"/></Grid>
+      <Grid Grid.Column="2" ToolTip="从落点向外扩散水波，实时折射附近的桌面内容。仅在波动期间本地取色，不保存画面。"><TextBlock Text="点击涟漪" Style="{StaticResource Label}"/><CheckBox x:Name="ClickRipple" AutomationProperties.Name="点击涟漪"/></Grid>
      </Grid>
-     <Border Style="{StaticResource Rule}" Margin="0,6,0,9"/>
+     <Grid x:Name="WaveControls" Height="46">
+      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="24"/><ColumnDefinition/><ColumnDefinition Width="24"/><ColumnDefinition/></Grid.ColumnDefinitions>
+      <Grid.RowDefinitions><RowDefinition Height="22"/><RowDefinition Height="24"/></Grid.RowDefinitions>
+      <TextBlock Grid.Column="0" Text="涟漪范围" Style="{StaticResource Label}"/>
+      <TextBlock Grid.Column="0" x:Name="RippleRangeText" Style="{StaticResource Num}"/>
+      <Slider Grid.Row="1" Grid.Column="0" x:Name="RippleRange" Minimum="50" Maximum="200" TickFrequency="5" SmallChange="5" LargeChange="25" AutomationProperties.Name="涟漪范围" ToolTip="控制水波向外扩散的距离，100% 为原始范围。"/>
+      <TextBlock Grid.Column="2" Text="波纹频率" Style="{StaticResource Label}"/>
+      <TextBlock Grid.Column="2" x:Name="RippleFrequencyText" Style="{StaticResource Num}"/>
+      <Slider Grid.Row="1" Grid.Column="2" x:Name="RippleFrequency" Minimum="50" Maximum="250" TickFrequency="5" SmallChange="5" LargeChange="25" AutomationProperties.Name="波纹频率" ToolTip="频率越高，波峰越密，同一位置的水面起伏越快。"/>
+      <TextBlock Grid.Column="4" Text="波纹振幅" Style="{StaticResource Label}"/>
+      <TextBlock Grid.Column="4" x:Name="RippleAmplitudeText" Style="{StaticResource Num}"/>
+      <Slider Grid.Row="1" Grid.Column="4" x:Name="RippleAmplitude" Minimum="10" Maximum="200" TickFrequency="5" SmallChange="5" LargeChange="25" AutomationProperties.Name="波纹振幅" ToolTip="振幅越大，波峰经过时的画面弯折和明暗起伏越明显。"/>
+     </Grid>
+     <Border Style="{StaticResource Rule}" Margin="0,6,0,8"/>
      <Grid Height="34">
       <TextBlock Text="预设" Style="{StaticResource Label}"/>
       <UniformGrid x:Name="Presets" HorizontalAlignment="Right" Width="340" Rows="1" Columns="3" Margin="0,0,-4,0"/>
@@ -372,7 +392,7 @@
       </Grid.ColumnDefinitions>
       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
        <TextBlock Text="Waterdrop" FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center"/>
-       <TextBlock Text="5.46_GPT" Margin="9,0,0,0" FontSize="12" Foreground="#62626A" VerticalAlignment="Center"/>
+       <TextBlock Text="5.58_GPT" Margin="9,0,0,0" FontSize="12" Foreground="#62626A" VerticalAlignment="Center"/>
       </StackPanel>
       <Button x:Name="OpenFolder" Grid.Column="1" AutomationProperties.Name="打开程序文件夹"
               Height="34" Padding="12,0" Background="#1015141A">
