@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdarg>
+#include <new>
 
 // Only the main process starts the recorder. The
 // recovery process must be able to restore cursors without a log or hooks.
@@ -17,7 +18,8 @@ struct CursorTrace {
  wchar_t folder[MAX_PATH]={},path[MAX_PATH]={};
  HANDLE file=INVALID_HANDLE_VALUE,thread=NULL,wake=NULL,quit=NULL;
  CRITICAL_SECTION lock;
- char buffers[2][Capacity];
+ typedef char Buffer[Capacity];
+ Buffer *buffers=NULL;
  int writing=0,used=0;
  unsigned dropped=0,part=1;
  DWORD bytes=0;
@@ -26,7 +28,8 @@ struct CursorTrace {
 
  static void CALLBACK eventProc(HWINEVENTHOOK,DWORD,HWND,LONG,LONG,DWORD,DWORD);
  static DWORD WINAPI worker(LPVOID p){return static_cast<CursorTrace*>(p)->run();}
- bool good(){return thread&&InterlockedCompareExchange(&failedIO,0,0)==0;}
+ // Buffers exist before the worker starts, and until after it joins.
+ bool good(){return buffers&&InterlockedCompareExchange(&failedIO,0,0)==0;}
  bool detailed()const{return active&&(down||move||now()<until);}
  void line(const char *format,...){
   if(!good())return;
@@ -73,7 +76,7 @@ struct CursorTrace {
    if(ok)file=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
    ok=ok&&file!=INVALID_HANDLE_VALUE;bytes=0;
    char header[100];
-   int len=snprintf(header,sizeof(header),"# Waterdrop 5.44_GPT continued part=%u elapsed_ms\r\n",++part);
+   int len=snprintf(header,sizeof(header),"# Waterdrop 5.46_GPT continued part=%u elapsed_ms\r\n",++part);
    if(ok)ok=writeBlock(header,len);
   }
   if(ok&&lost){
@@ -81,7 +84,10 @@ struct CursorTrace {
    ok=writeBlock(note,len);
   }
   if(ok&&n)ok=writeBlock(buffers[read],n);
-  if(!ok)InterlockedExchange(&failedIO,1);
+  if(!ok){
+   InterlockedExchange(&failedIO,1);
+   PostMessageW(win,traceError,0,0);
+  }
  }
  void watch(bool immediate=false){
   if(!active||!good())return;
@@ -151,35 +157,68 @@ struct CursorTrace {
   line("CONFIG material=%d smooth=%d outline=%d width=%d stretch=%d dragStretch=%d ripple=%d bounce=%d speed=%d..%d hz=%.2f format=%s motionBlur=%d returnSpeed=%d",
    material,int(smoothInvert),int(outline),chosenWidth(),int(trail),int(dragStretch),int(clickFX),int(springFX),lower,upper,refreshHz,formatName(),int(motionBlur),returnSpeed);
  }
- bool start(){
-  origin=now();
-  wchar_t dir[MAX_PATH]={};
-  if(settings[0]){
-   lstrcpynW(dir,settings,MAX_PATH);
-   wchar_t *end=wcsrchr(dir,L'\\');if(end)lstrcpyW(end+1,L"logs");
-  }
-  if(!openFile(dir)){
+ bool logDirectory(wchar_t *dir,bool temporary){
+  if(temporary){
    DWORD len=GetTempPathW(MAX_PATH,dir);
    if(!len||len>=MAX_PATH-25)return false;
    lstrcatW(dir,L"Waterdrop-Diagnostics");
-   if(!openFile(dir))return false;
+  }else{
+   lstrcpynW(dir,settings,MAX_PATH);
+   wchar_t *end=wcsrchr(dir,L'\\');
+   if(!end)return false;
+   lstrcpyW(end+1,L"logs");
   }
+  return true;
+ }
+ bool hasFolder(){
+  if(folder[0]){
+   DWORD attr=GetFileAttributesW(folder);
+   if(attr!=INVALID_FILE_ATTRIBUTES&&(attr&FILE_ATTRIBUTE_DIRECTORY))return true;
+  }
+  wchar_t dir[MAX_PATH];
+  for(int i=0;i<2;i++)if(logDirectory(dir,i!=0)){
+   DWORD attr=GetFileAttributesW(dir);
+   if(attr!=INVALID_FILE_ATTRIBUTES&&(attr&FILE_ATTRIBUTE_DIRECTORY)){
+    lstrcpyW(folder,dir);return true;
+   }
+  }
+  return false;
+ }
+ bool start(){
+  if(thread)return good();
+  down=move=active=false;gestureFormat="none";
+  markers=gestures=sets=failed=initialSets=0;
+  polls=hidden=suppressed=unknown=errors=0;
+  started=until=heartbeat=lastTick=maxGap=0;
+  for(int i=0;i<roleCount;i++){installedAt[i]=0;known[i]=NULL;}
+  writing=used=0;dropped=bytes=0;part=1;
+  failedIO=observeUntil=forceFlush=0;
+  origin=now();
+  wchar_t dir[MAX_PATH]={};
+  if(!(logDirectory(dir,false)&&openFile(dir))&&!(logDirectory(dir,true)&&openFile(dir)))return false;
+  buffers=new(std::nothrow) Buffer[2];
+  if(!buffers){CloseHandle(file);file=INVALID_HANDLE_VALUE;return false;}
   InitializeCriticalSection(&lock);
   wake=CreateEvent(NULL,FALSE,FALSE,NULL);quit=CreateEvent(NULL,TRUE,FALSE,NULL);
   if(wake&&quit)thread=CreateThread(NULL,0,worker,this,0,NULL);
-  if(!thread){
-   if(wake)CloseHandle(wake);
-   if(quit)CloseHandle(quit);
-   CloseHandle(file);file=INVALID_HANDLE_VALUE;DeleteCriticalSection(&lock);return false;
-  }
+  if(!thread){closeResources();return false;}
   hooks[0]=SetWinEventHook(EVENT_SYSTEM_CAPTURESTART,EVENT_SYSTEM_MOVESIZEEND,NULL,eventProc,0,0,WINEVENT_OUTOFCONTEXT);
   hooks[1]=SetWinEventHook(EVENT_OBJECT_SHOW,EVENT_OBJECT_HIDE,NULL,eventProc,0,0,WINEVENT_OUTOFCONTEXT);
   hooks[2]=SetWinEventHook(EVENT_OBJECT_NAMECHANGE,EVENT_OBJECT_NAMECHANGE,NULL,eventProc,0,0,WINEVENT_OUTOFCONTEXT);
-  line("START Waterdrop 5.44_GPT A/B elapsed_ms QPC render=%dx%d A=ANI(2x600j) canvasA=%dx%d inset=%d canvasB=%dx%d requested=%s",N,N,aniSide,aniSide,aniInset,N,N,formatName());
+  line("START Waterdrop 5.46_GPT A/B elapsed_ms QPC render=%dx%d A=ANI(2x600j) canvasA=%dx%d inset=%d canvasB=%dx%d requested=%s",N,N,aniSide,aniSide,aniInset,N,N,formatName());
   line("LEGEND flags=0:hidden,1:showing,2:suppressed,-1:error role=-3:error,-2:null,-1:other,0:arrow,1:text,2:nwse,3:nesw,4:we,5:ns,6:move,7:wait,8:starting,9:cross,10:pen,11:hand");
   line("SOURCES captureMoveHook=%d cursorShowHideHook=%d cursorChangeHook=%d probeTarget_ms=2",
        int(hooks[0]!=NULL),int(hooks[1]!=NULL),int(hooks[2]!=NULL));
   flushSoon();return true;
+ }
+ void closeResources(){
+  if(wake)CloseHandle(wake);
+  if(quit)CloseHandle(quit);
+  wake=quit=NULL;
+  if(file!=INVALID_HANDLE_VALUE)CloseHandle(file);
+  file=INVALID_HANDLE_VALUE;
+  delete[] buffers;buffers=NULL;
+  DeleteCriticalSection(&lock);
  }
  void stop(){
   if(!thread)return;
@@ -187,9 +226,7 @@ struct CursorTrace {
   for(auto &hook:hooks)if(hook){UnhookWinEvent(hook);hook=NULL;}
   line("STOP gestures=%u marks=%u setCalls=%u failures=%u",gestures,markers,sets,failed);
   SetEvent(quit);WaitForSingleObject(thread,INFINITE);CloseHandle(thread);thread=NULL;
-  CloseHandle(wake);CloseHandle(quit);
-  if(file!=INVALID_HANDLE_VALUE)CloseHandle(file);
-  DeleteCriticalSection(&lock);
+  closeResources();
  }
  void resume(){
   if(!good())return;
@@ -271,13 +308,8 @@ struct CursorTrace {
  }
 } trace;
 
-void CALLBACK CursorTrace::eventProc(HWINEVENTHOOK,DWORD event,HWND window,LONG object,LONG,DWORD,DWORD stamp){
+void CALLBACK CursorTrace::eventProc(HWINEVENTHOOK,DWORD event,HWND,LONG object,LONG,DWORD,DWORD stamp){
  if(!trace.active)return;
- if((event==EVENT_OBJECT_SHOW||event==EVENT_OBJECT_HIDE)&&object==OBJID_WINDOW&&window&&usePixels()){
-  if(event==EVENT_OBJECT_SHOW)inputPanel.notify(window);
-  else if(event==EVENT_OBJECT_HIDE)inputPanel.measureAt=0.;
-  return;
- }
  if(event>=EVENT_OBJECT_CREATE&&object!=OBJID_CURSOR)return;
  const char *name=NULL;
  switch(event){

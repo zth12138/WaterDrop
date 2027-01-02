@@ -122,7 +122,7 @@
    <Setter Property="FontSize" Value="13"/><Setter Property="FontWeight" Value="SemiBold"/>
    <Setter Property="Foreground" Value="#64646C"/><Setter Property="Margin" Value="0,4,0,5"/>
   </Style>
-  <Style x:Key="SystemRow" TargetType="Grid"><Setter Property="Height" Value="68"/></Style>
+  <Style x:Key="SystemRow" TargetType="Grid"><Setter Property="Height" Value="60"/></Style>
   <Style x:Key="SystemIcon" TargetType="Path">
    <Setter Property="Width" Value="22"/><Setter Property="Height" Value="22"/>
    <Setter Property="HorizontalAlignment" Value="Left"/><Setter Property="VerticalAlignment" Value="Center"/>
@@ -339,6 +339,14 @@
       </StackPanel>
       <CheckBox x:Name="Shortcut" AutomationProperties.Name="全局快捷键 Ctrl + Alt + F9"/>
      </Grid>
+     <Grid Style="{StaticResource SystemRow}">
+      <Path Style="{StaticResource SystemIcon}" Data="M6,2 H14 L19,7 V18 Q19,20 17,20 H6 Q4,20 4,18 V4 Q4,2 6,2 Z M13,2 V8 H19 M8,12 H15 M8,16 H13"/>
+      <StackPanel Style="{StaticResource SystemText}">
+       <TextBlock Text="诊断日志" Style="{StaticResource Label}"/>
+       <TextBlock x:Name="LogNote" Text="排查问题时开启，关闭后保留已有日志" Style="{StaticResource SystemNote}"/>
+      </StackPanel>
+      <CheckBox x:Name="LogEnabled" AutomationProperties.Name="诊断日志" ToolTip="记录本机光标状态和绘制耗时，三种材质共用"/>
+     </Grid>
      <Border Style="{StaticResource Rule}"/>
      <TextBlock Text="设置窗口" Style="{StaticResource SystemGroup}"/>
      <Grid Style="{StaticResource SystemRow}">
@@ -364,7 +372,7 @@
       </Grid.ColumnDefinitions>
       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
        <TextBlock Text="Waterdrop" FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center"/>
-       <TextBlock Text="5.44_GPT" Margin="9,0,0,0" FontSize="12" Foreground="#62626A" VerticalAlignment="Center"/>
+       <TextBlock Text="5.46_GPT" Margin="9,0,0,0" FontSize="12" Foreground="#62626A" VerticalAlignment="Center"/>
       </StackPanel>
       <Button x:Name="OpenFolder" Grid.Column="1" AutomationProperties.Name="打开程序文件夹"
               Height="34" Padding="12,0" Background="#1015141A">

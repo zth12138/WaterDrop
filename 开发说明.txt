@@ -1,6 +1,6 @@
-Waterdrop 5.44_GPT 开发说明
+Waterdrop 5.46_GPT 开发说明
 
-在 Windows 使用 MinGW g++、windres 和 .NET Framework 4.8 的 WPF 与 C# 编译器。源码采用 UTF-8。在项目根目录运行 build.cmd，发布程序输出到 release\5.44_GPT。使用 x86 构建以匹配预览 DLL。本机使用 MinGW 4.9.2。
+在 Windows 使用 MinGW g++、windres 和 .NET Framework 4.8 的 WPF 与 C# 编译器。源码采用 UTF-8。在项目根目录运行 build.cmd，发布程序输出到 release\5.46_GPT。使用 x86 构建以匹配预览 DLL。本机使用 MinGW 4.9.2。
 主程序支持 /silent 仅启动托盘，/exit 正常退出。设置程序支持 /render 离线输出默认界面的 settings.png。field.jpg 为随包提供的背景，field.py 可用 Python 和 Pillow 重新生成。
 
 main.cpp 实现托盘、光标更新、配置和异常还原。主程序通过 WM_APP+40、41 与设置窗口交换整数参数，校验参数范围并统一持久化。关闭设置窗口后主程序保持运行。
@@ -131,3 +131,7 @@ StartSpeed 范围 50–9800 px/s，FullSpeed 范围 250–10000 px/s，保留 20
 IPC 31 返回槽位状态，位 0 至 2 表示已保存，3 至 5 表示与当前设置匹配，6 至 8 表示预设无效。IPC 32 至 35 依次为保存、应用、覆盖、清空，参数为当前材质编号乘 3 加从 0 开始的槽位下标。反色和玻璃的预览共用默认线条图，背景切换按材质在本次面板内分别保留。
 
 5.44_GPT 首次构建优先复制 release\5.43_GPT\Waterdrop.ini。预设菜单使用独立的 PresetMenu 和 PresetAction 模板。菜单靠槽位右边缘向上展开，屏幕上方空间不足时向下展开。高对比度下沿用系统菜单样式。预设读写和确认流程保持不变。
+
+5.45_GPT 首次构建优先复制 release\5.44_GPT\Waterdrop.ini。主程序分开判断 Windows 显示标志与共享角色。可见私有句柄在 RoleGap 期间不触发视觉角色选择，继续采样位移和按键，并同步上一共享角色与箭头。可见私有光标静止、松键至少 250 ms 且动效结束后才复位。短暂隐藏时仅推进运动，不显示水滴，连续隐藏 250 ms 后清理。恢复时强制刷新，避免重复触发仍按住的主键。原有跳点和长帧保护、透明锚点副本兜底保持不变。日志 ROLE_GAP 记录起止角色、时间和拉伸量，RESET 区分 private_idle 和 hidden_timeout。
+
+5.46_GPT 首次构建优先复制 release\5.45_GPT\Waterdrop.ini。全局 [Waterdrop] LoggingEnabled 缺省为 0，独立于材质、预设和原生预览参数。IPC 36 读取时 0 为关闭，1 为已开启，2 表示已开启但日志不可用。写入 0 或 1 立即切换。关闭时先停止采样并卸载诊断事件监听，等待线程写完缓冲后关闭文件并释放缓冲。只在开启时记录托盘标记和可选的 WATERDROP_FRAME_LOG 预览指标。每次开启新建日志，保留本次约 12 MiB × 2 段和以前的记录。日志创建或写入失败不阻断指针。移除旧版像素层对 Win+V 组合键、输入宿主窗口和弹窗边界的专用检测，保留其他系统窗口的通用遮挡处理。

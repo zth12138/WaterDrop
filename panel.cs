@@ -15,8 +15,8 @@ using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Windows.Interop;
 using Microsoft.Win32;
-[assembly:AssemblyVersion("5.44.0.0")]
-[assembly:AssemblyInformationalVersion("5.44_GPT")]
+[assembly:AssemblyVersion("5.46.0.0")]
+[assembly:AssemblyInformationalVersion("5.46_GPT")]
 [assembly:AssemblyProduct("Waterdrop")]
 class PanelApp {
  [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd,int attr,ref int value,int bytes);
@@ -91,7 +91,7 @@ class PanelApp {
  T W<T>(string n) where T:FrameworkElement {return (T)window.FindName(n);}
  void Text(string n,string t){W<TextBlock>(n).Text=t;}
  // Indices match the main process IPC and the native preview state.
- const int OpenOnLaunch=18,HotkeyEnabled=19,AlwaysOnTop=20,Acrylic=21;
+ const int OpenOnLaunch=18,HotkeyEnabled=19,AlwaysOnTop=20,Acrylic=21,LoggingEnabled=36;
  const int Material=5,Invert=1,Liquid=2,Refraction=22,GlassBlur=23,NoDesktop=24,SmoothInvert=25;
  const int MotionBlur=29,ReturnSpeed=30;
  const int ReturnPreview=4;
@@ -102,7 +102,8 @@ class PanelApp {
  Dictionary<int,List<RadioButton>> radios=new Dictionary<int,List<RadioButton>>();
  Stopwatch clock=new Stopwatch();
  DispatcherTimer timer=new DispatcherTimer();
- long renderFrames=0,dropFrames=0,reportFrames=0;
+ int loggingState=-1;
+ long dropFrames=0,reportFrames=0;
  double reportAt=1,frameDt=0;
  StreamWriter diagnostic;
  bool renderHooked=false;
@@ -120,9 +121,10 @@ class PanelApp {
   return offline||(GetWindowThreadProcessId(owner,out actual)!=0&&actual==pid);
  }
  int Call(int key,int val=-1){
-  if(offline)return val<0?v[key]:val;
+  if(offline)return key==LoggingEnabled?0:val<0?v[key]:val;
   IntPtr result;
-  if(!Connected()||SendMessageTimeout(owner,val<0?0x8028u:0x8029u,(IntPtr)key,(IntPtr)val,2,250,out result)==IntPtr.Zero)return -1;
+  uint timeout=key==LoggingEnabled&&val>=0?2000u:250u;
+  if(!Connected()||SendMessageTimeout(owner,val<0?0x8028u:0x8029u,(IntPtr)key,(IntPtr)val,2,timeout,out result)==IntPtr.Zero)return -1;
   return result.ToInt32();
  }
  void Read(){
@@ -409,6 +411,7 @@ class PanelApp {
  }
  void Start(int effect){
   mode=effect;clock.Restart();prev=0;
+  if(diagnostic!=null){reportFrames=dropFrames=0;frameDt=0;reportAt=1;}
   W<Button>("Play").Visibility=mode==3?Visibility.Collapsed:Visibility.Visible;
   Text("DebugReadout",mode==3?("圆周预览 · "+v[16]+" px/s · 半径 "+v[17]+" px"):"圆周运动已停止");
   Text("Help",PreviewHelp());
@@ -429,13 +432,17 @@ class PanelApp {
    return;
   }
   double dt=Math.Max(.0001,t-prev);
-  if(dt>period*1.45)dropFrames++;
-  frameDt+=dt;renderFrames++;reportFrames++;
-  if(diagnostic!=null&&t>=reportAt){
-   diagnostic.WriteLine(t.ToString("F3")+"s frames="+reportFrames+
-    " misses="+dropFrames+" mean="+(1000.0*frameDt/Math.Max(1,reportFrames)).ToString("F2")+
-    "ms monitor="+(1.0/period).ToString("F2")+"Hz");
-   reportFrames=dropFrames=0;frameDt=0;reportAt=t+1.0;
+  if(diagnostic!=null){
+   if(dt>period*1.45)dropFrames++;
+   frameDt+=dt;reportFrames++;
+   if(t>=reportAt){
+    try{
+     diagnostic.WriteLine(t.ToString("F3")+"s frames="+reportFrames+
+      " misses="+dropFrames+" mean="+(1000.0*frameDt/Math.Max(1,reportFrames)).ToString("F2")+
+      "ms monitor="+(1.0/period).ToString("F2")+"Hz");
+    }catch(IOException){CloseFrameLog();}
+    reportFrames=dropFrames=0;frameDt=0;reportAt=t+1.0;
+   }
   }
   Render(t,dt);
   prev=t;
@@ -443,6 +450,7 @@ class PanelApp {
  int checks=0;
  void Poll(){
   if(!Connected()){window.Close();return;}
+  if((loggingState==1||loggingState<0)&&(inSystem||diagnostic!=null)&&checks%30==0)RefreshLogging();
   if(checks%10==0&&(v[Material]==Liquid||(v[Material]==Invert&&v[SmoothInvert]==1))){
    int missing=Call(NoDesktop);
    if(missing>=0&&missing!=v[NoDesktop]){
@@ -508,6 +516,40 @@ class PanelApp {
   Text("Status",issue??(ok?(enable?"已开启开机自启动":"已关闭开机自启动"):"启动项更改未生效，请检查 Windows 设置"));
  }
  bool inSystem=false,returnToDebug=false;
+ void CloseFrameLog(){
+  if(diagnostic==null)return;
+  try{diagnostic.Dispose();}catch(IOException){}
+  diagnostic=null;
+ }
+ void RefreshLogging(){
+  int state=Call(LoggingEnabled);
+  CheckBox box=W<CheckBox>("LogEnabled");
+  box.IsEnabled=!offline&&state>=0;
+  box.IsChecked=state>0;
+  Text("LogNote",state<0?"暂时无法读取日志设置":
+       state==2?"无法写入日志，请检查目录权限后重新开启":
+       state==1?"仅保存在本机，可在托盘菜单标记闪烁":"排查问题时开启，关闭后保留已有日志");
+  if(state==loggingState)return;
+  loggingState=state;
+  CloseFrameLog();
+  if(state!=1)return;
+  // Optional developer preview metrics follow the same switch.
+  string path=Environment.GetEnvironmentVariable("WATERDROP_FRAME_LOG");
+  if(String.IsNullOrEmpty(path))return;
+  try{
+   diagnostic=new StreamWriter(path,true){AutoFlush=true};
+   reportFrames=dropFrames=0;frameDt=0;reportAt=clock.Elapsed.TotalSeconds+1;
+  }catch(Exception){CloseFrameLog();}
+ }
+ void ChangeLogging(){
+  int value=W<CheckBox>("LogEnabled").IsChecked==true?1:0;
+  int saved=Call(LoggingEnabled,value);
+  RefreshLogging();
+  Text("Status",saved==-3?"无法创建日志，请检查文件夹权限和可用空间":
+       saved==-4?"本次已关闭日志，未能保存设置":
+       saved<0?"未能保存，请检查程序文件夹的写入权限":
+       loggingState==2?"日志写入失败":saved==1?"已开启诊断日志":"已关闭诊断日志");
+ }
  string previousStatus;
  void SystemPage(bool show){
   if(inSystem==show)return;
@@ -516,6 +558,7 @@ class PanelApp {
    previousStatus=W<TextBlock>("Status").Text;
    Text("SystemBackText",returnToDebug?"返回调试":"返回外观");
    RefreshStartup();
+   RefreshLogging();
   }
   inSystem=show;
   W<FrameworkElement>("Options").Visibility=!show&&!returnToDebug?Visibility.Visible:Visibility.Collapsed;
@@ -537,6 +580,8 @@ class PanelApp {
   W<Button>("SystemButton").Click+=delegate{SystemPage(!inSystem);};
   W<Button>("SystemBack").Click+=delegate{SystemPage(false);};
   W<CheckBox>("AutoStart").Click+=delegate{ChangeStartup();};
+  W<CheckBox>("LogEnabled").Click+=delegate{ChangeLogging();};
+  RefreshLogging();
   W<Button>("ExitProgram").Click+=delegate{
    if(offline||!Connected()){window.Close();return;}
    // The tray owner restores all system roles and closes this panel on WM_DESTROY.
@@ -604,12 +649,10 @@ class PanelApp {
    if(!renderHooked){CompositionTarget.Rendering+=Frame;renderHooked=true;}
   };
   timer.Tick+=delegate{if(!closed)Poll();};
-  window.Closed+=delegate{if(diagnostic!=null){diagnostic.Dispose();diagnostic=null;}};
+  window.Closed+=delegate{CloseFrameLog();};
  }
  void Run(string[] args){
   if(args.Length>0&&args[0]=="/render")offline=true;
-  string log=Environment.GetEnvironmentVariable("WATERDROP_FRAME_LOG");
-  if(!String.IsNullOrEmpty(log))diagnostic=new StreamWriter(log,false){AutoFlush=true};
   if(!offline){
    if(args.Length!=1||!uint.TryParse(args[0],out pid)){
     Process.Start(MainExe,"/settings");return;

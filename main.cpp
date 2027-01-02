@@ -36,8 +36,10 @@ double unavailableSince=0;
 // Preview settings share the current material's profile, not its live motion.
 enum ProfileOption { PreviewSpeed=16, PreviewRadius=17, ReturnSpeed=30 };
 int previewSpeed=1600,previewRadius=60,returnSpeed=100;
-enum SystemOption { OpenOnLaunch=18, HotkeyEnabled, AlwaysOnTop, Acrylic };
+enum SystemOption { OpenOnLaunch=18, HotkeyEnabled, AlwaysOnTop, Acrylic, LoggingEnabled=36 };
 bool openOnLaunch=true,hotkeyEnabled=true,alwaysOnTop=false,acrylic=true;
+bool loggingEnabled=false;
+const UINT traceError=WM_APP+43;
 int lower=1100,upper=2400,curve=1,elasticity=65;
 const UINT panelGet=WM_APP+40,panelSet=WM_APP+41,openPanel=WM_APP+42;
 HANDLE panelProcess=NULL;
@@ -113,6 +115,7 @@ void loadConfig(){
  hotkeyEnabled=readSetting(L"HotkeyEnabled",1,1)!=0;
  alwaysOnTop=readSetting(L"AlwaysOnTop",0,1)!=0;
  acrylic=readSetting(L"Acrylic",1,1)!=0;
+ loggingEnabled=readSetting(L"LoggingEnabled",0,1)!=0;
 }
 int chosenWidth(){const int options[]={autoWidth,36,45,54,63,72};return options[sz];}
 
@@ -147,7 +150,6 @@ struct Slot{
 };
 Slot slots[roleCount]={};
 DWORD revision=0;
-#include "input_panel.h"
 #include "diagnostics.h"
 // A regular topmost window cannot reliably cover the shell's flyout
 // surfaces. Hand just the current shared role to the Windows cursor plane.
@@ -156,7 +158,6 @@ struct PanelRoute {
  HWND root=NULL;
  int role=-1;
  bool shell=false,blocked=false,excluded=false,candidate=false;
- bool fromInput=false,fromBounds=false;
  double nextCheck=0.;
  static bool shellHost(HWND w){
   DWORD pid=0;
@@ -171,10 +172,9 @@ struct PanelRoute {
   const wchar_t *name=wcsrchr(path,L'\\');
   name=name?name+1:path;
   return !lstrcmpiW(name,L"ShellExperienceHost.exe")||!lstrcmpiW(name,L"ShellHost.exe")||
-         !lstrcmpiW(name,L"TextInputHost.exe")||!lstrcmpiW(name,L"InputApp.exe")||
          !lstrcmpiW(name,L"StartMenuExperienceHost.exe")||!lstrcmpiW(name,L"ActionCenter.exe");
  }
- void select(HWND under,int actual,double t,bool input=false){
+ void select(HWND under,int actual,double t){
   if(!usePixels()||!under)under=NULL;
   if(under!=root){
    root=under;shell=blocked=excluded=candidate=false;nextCheck=0.;
@@ -197,14 +197,9 @@ struct PanelRoute {
    candidate=higher;
    nextCheck=t+(higher?.012:.080);
   }
-  // Win+V can be drawn above the hit-test window. Keep the arrow slot
-  // prepared even if the shell temporarily supplies a private cursor copy.
-  int next=input?max(0,actual):(root&&(shell||blocked)&&actual>=0?actual:-1);
-  bool byBounds=input&&inputPanel.overlap;
-  if(next!=role||fromInput!=input||fromBounds!=byBounds)
-   trace.line("PANEL_NATIVE active=%d role=%d shell=%d above=%d input=%d bounds=%d",
-              int(next>=0),next,int(shell),int(blocked),int(input),int(byBounds));
-  fromInput=input;fromBounds=byBounds;
+  int next=root&&(shell||blocked)&&actual>=0?actual:-1;
+  if(trace.active&&next!=role)
+   trace.line("PANEL_NATIVE active=%d role=%d shell=%d above=%d",int(next>=0),next,int(shell),int(blocked));
   role=next;
  }
  bool anchorFor(int i)const{return usePixels()&&i!=role;}
@@ -292,7 +287,8 @@ bool startGuard(){
  CloseHandle(ready);return ok;
 }
 void tooltip(){
- if(!trace.good())lstrcpy(ni.szTip,L"水滴指针  ·  诊断日志不可用");
+ if(!loggingEnabled)lstrcpyW(ni.szTip,enabled?L"水滴指针":L"水滴指针  ·  已暂停");
+ else if(!trace.good())lstrcpyW(ni.szTip,L"水滴指针  ·  诊断日志不可用");
  else if(!enabled)lstrcpy(ni.szTip,L"水滴指针  ·  诊断已暂停");
  else wsprintfW(ni.szTip,L"水滴指针  ·  已标记 %u 次  ·  右键标记",trace.markers);
  Shell_NotifyIcon(NIM_MODIFY,&ni);
@@ -341,11 +337,9 @@ struct Passage{
 // and the system move loop. Never take ownership of an application's cursor.
 struct DragStart {
  HWND window=NULL;
- double pressedAt=-1,missingAt=-1;
+ double pressedAt=-1;
  bool fromArrow=false,prime=false;
  void observe(int current,bool down,double t){
-  if(current>=0)missingAt=-1;
-  else if(missingAt<0)missingAt=t;
   if(!down){
    window=NULL;pressedAt=-1;fromArrow=prime=false;
    return;
@@ -359,11 +353,42 @@ struct DragStart {
  }
  bool starting(double t)const{return pressedAt>=0&&t-pressedAt<.090;}
  bool keepArrow(double t)const{return fromArrow&&(starting(t)||window);}
- bool waitForRole(double t)const{
-  double grace=(window||starting(t))?.095:.035;
-  return missingAt>=0&&t-missingAt<grace;
- }
 } dragStart;
+
+// A private handle describes who owns the visible cursor, not a new arrow
+// role. Give short hidden intervals the same continuity window. Never key
+// this interval by HCURSOR: an application can change handles during a drag.
+struct RoleGap {
+ double since=-1.,quietSince=0.;
+ V last;
+ bool expired=false,wasDown=false,wasShowing=false;
+ bool active()const{return since>=0.;}
+ bool timedOut(bool showing,V p,bool down,double t){
+  if(!active()){
+   since=quietSince=t;
+   trace.line("ROLE_GAP begin kind=%s prior=%d stretch=%.3f",
+              showing?"private":"hidden",pass.role,motion.pose.amount);
+  }
+  // A hidden frame after a long private drag gets its own grace period.
+  if(showing!=wasShowing)quietSince=t;
+  if(showing&&(down||wasDown||last.x!=p.x||last.y!=p.y)){
+   quietSince=t;
+   if(expired&&wasDown&&down){motion.reset(p);motion.held=true;}
+   expired=false;
+  }
+  last=p;wasDown=down;wasShowing=showing;
+  // Do not discard a slow return or a drag just because it lasts >250 ms.
+  if(!expired&&t-quietSince>=.250&&(!showing||!motion.active()))expired=true;
+  return expired;
+ }
+ void finish(int current,V p,bool down,double t){
+  trace.line("ROLE_GAP end role=%d elapsed_ms=%.1f expired=%d stretch=%.3f",
+             current,(t-since)*1000.,int(expired),motion.pose.amount);
+  // A button held across a long hidden interval is not a new click.
+  if(expired&&wasDown&&down){motion.reset(p);motion.held=true;}
+  *this=RoleGap();
+ }
+} roleGap;
 bool busyFrame(){
  return draw.exposure.active()||(trail&&motion.stretching())||(clickFX&&motion.age<.24)||
         (springFX&&(motion.squash!=0||motion.rate!=0))||pass.visual!=VIS_NORMAL||pass.transition(now());
@@ -373,9 +398,9 @@ bool installFrame(int i,const Mask &frame){
  if(r.installed&&!matches(i,true)){trace.line("SLOT_MISMATCH role=%d",i);return false;}
  HCURSOR cursor=toNative(frame,usePixels()&&i==panelRoute.role);
  if(!cursor){trace.line("CREATE_FAIL format=%s role=%d error=%lu",formatName(),i,GetLastError());return false;}
- double begin=now();
+ double begin=trace.active?now():0.;
  BOOL ok=SetSystemCursor(cursor,roleId[i]);
- trace.publish(i,begin,ok,ok?0:GetLastError());
+ if(trace.active)trace.publish(i,begin,ok,ok?0:GetLastError());
  if(!ok){DestroyCursor(cursor);return false;}
  r.installed=true;r.anchor=panelRoute.anchorFor(i);
  r.side=resourceSide();r.hx=frame.hx+resourceInset();r.hy=frame.hy+resourceInset();
@@ -442,12 +467,14 @@ bool paint(){
    }
    alphaInverse.apply(draw,frame,outline,background,(drag.dx||drag.dy)?&drag:NULL);
   }
-  int source=background.pixels&&desktop.holdingSample()?(desktop.pinned(moving)?4:5):
-             cacheUsed?3:alignedWindow?2:background.pixels?1:0;
-  if(source!=trace.lastSource){
-   const char *names[]={"fallback","desktop","window","press-cache","move-held","move-refresh"};
-   trace.line("BACKGROUND source=%s",names[source]);
-   trace.lastSource=source;
+  if(trace.active){
+   int source=background.pixels&&desktop.holdingSample()?(desktop.pinned(moving)?4:5):
+              cacheUsed?3:alignedWindow?2:background.pixels?1:0;
+   if(source!=trace.lastSource){
+    const char *names[]={"fallback","desktop","window","press-cache","move-held","move-refresh"};
+    trace.line("BACKGROUND source=%s",names[source]);
+    trace.lastSource=source;
+   }
   }
  }
  if(owns&&frame.same(lastMask))return true;
@@ -460,10 +487,9 @@ int identify(HCURSOR h){
  for(int i=0;i<roleCount;i++)if(h==slots[i].handle)return i;
  return -1;
 }
-// Only Windows visibility flags can end a gesture. A different handle may
-// simply be a copy of the transparent anchor held by a shell control.
+// Keep private handles distinct from the shared arrow throughout routing.
 int displayRole(const CURSORINFO &ci){
- return ci.flags==CURSOR_SHOWING?max(0,identify(ci.hCursor)):-1;
+ return ci.flags==CURSOR_SHOWING?identify(ci.hCursor):-1;
 }
 bool staleRole(int i){
  const Slot &r=slots[i];
@@ -528,12 +554,12 @@ bool followPixels(bool raise=false){
  if(!slots[current].installed)return true;
  POINT p=ci.ptScreenPos;
  if(material==Solid&&motionBlur)draw.exposure.sample(V(p.x,p.y));
- bool higher=pixel.hasHigherWindow();
+ bool higher=trace.active&&pixel.hasHigherWindow();
  if(!pixel.present(lastMask,revision,p,raise)){
   trace.line("PIXEL_PRESENT_FAILED error=%lu",GetLastError());
   return false;
  }
- if(higher!=pixel.hasHigherWindow())
+ if(trace.active&&higher!=pixel.hasHigherWindow())
   trace.line("PIXEL_ORDER higherWindow=%d",int(pixel.hasHigherWindow()));
  return true;
 }
@@ -638,20 +664,18 @@ void pauseFX(){
  KillTimer(win,pixelTimer);
  KillTimer(win,releaseRaiseTimer);
  panelRoute=PanelRoute();
- inputPanel=InputPanel();
  cursorImage.checked=false;
  releaseAll();
  pixel.close();
  trace.pause();
  desktop.stop();unavailableSince=0;
- isRest=false;pass=Passage();dragStart=DragStart();bridges=RoleBridges();
+ isRest=false;pass=Passage();roleGap=RoleGap();dragStart=DragStart();bridges=RoleBridges();
  enabled=false;motion=Motion();tooltip();
 }
 // Force a new publication even if the stationary cursor is byte-for-byte
 // unchanged. Resuming must also replace every preloaded bridge.
 bool publishFormat(const char *reason){
  panelRoute=PanelRoute();
- inputPanel=InputPanel();
  cursorImage.checked=false;
  const Mask &resource=usePixels()?pixel.anchor:lastMask;
  int side=resourceSide(),inset=resourceInset();
@@ -694,7 +718,7 @@ bool resumeFX(){
  }
  arrow=slots[0].handle;
  trace.resume();
- owns=false;enabled=true;motion=Motion();pass=Passage();
+ owns=false;enabled=true;motion=Motion();pass=Passage();roleGap=RoleGap();
  prevTime=checkTime=now();dirty=true;lastPress=-1;
  if(!paint()){pauseFX();return false;}
  if(!publishFormat("resume")){
@@ -706,11 +730,14 @@ bool resumeFX(){
  }
  tooltip();return true;
 }
-bool advance(V p,bool down,double t,double dt){
+void trackMotion(V p,bool down,double t,double dt){
  bool moved=motion.started&&(motion.prev.x!=p.x||motion.prev.y!=p.y);
  if(moved)pass.lastMove=t;
  // Windows still handles hit testing and drag actions for the selected role.
  motion.update(p,down,dt,clickFX,lower,upper,curve,springFX,dragStretch,chosenWidth(),returnSpeed);
+}
+bool advance(V p,bool down,double t,double dt){
+ trackMotion(p,down,t,dt);
  bool movingShape=pass.visual==VIS_NORMAL||pass.visual==VIS_LINK||
                   (pass.visual==VIS_PRECISION&&pass.visualRole==1);
  if(material==Solid&&motionBlur&&movingShape&&!motion.reversing)
@@ -733,31 +760,50 @@ void tick(){
  double dt=t-prevTime;prevTime=t;
  CURSORINFO ci={sizeof(ci)};
  if(!GetCursorInfo(&ci)){
-  DWORD error=GetLastError();++trace.errors;
-  trace.line("POLL_FAIL error=%lu",error);return;
+  if(trace.active){DWORD error=GetLastError();++trace.errors;trace.line("POLL_FAIL error=%lu",error);}
+  return;
  }
- int current=displayRole(ci);
+ const bool showing=ci.flags==CURSOR_SHOWING;
+ const int actual=displayRole(ci);
+ int current=actual;
+ // On the legacy pixel path the shell can copy a transparent anchor.
+ // Preserve its visible fallback; a real private image stays app-owned.
+ if(showing&&actual<0&&usePixels()&&!cursorImage.useNative(ci.hCursor))current=0;
  V p(ci.ptScreenPos.x,ci.ptScreenPos.y);
  int key=GetSystemMetrics(SM_SWAPBUTTON)?VK_RBUTTON:VK_LBUTTON;
  bool down=(GetAsyncKeyState(key)&0x8000)!=0||(lastPress>0&&t-lastPress<.06);
- if(usePixels())inputPanel.refresh(t,down);
  dragStart.observe(current,down,t);
  trace.poll(ci,down,dragStart.window!=NULL,t);
- if(ci.flags!=CURSOR_SHOWING){
+ if(!showing){
   panelRoute.select(NULL,-1,t);
   cursorImage.checked=false;pixel.hide();
-  if(motion.started&&!dirty&&dragStart.waitForRole(t))return;
-  if(motion.started||dirty){
-   trace.line("RESET reason=hidden_or_suppressed flags=%lu",ci.flags);
-   pass=Passage();motion=Motion();
-   if(!paint()||!syncRoles(t,-1,true))pauseFX();
-  }
-  dirty=false;lastPress=-1;return;
  }
- bool changedRole=pass.role!=current;
+ if(current<0){
+  if(roleGap.timedOut(showing,p,down,t)){
+   if(motion.started||pass.role>=0||dirty){
+    trace.line("RESET reason=%s flags=%lu",showing?"private_idle":"hidden_timeout",ci.flags);
+    pass=Passage();motion=Motion();
+    if(!paint()||!syncRoles(t,-1,true))pauseFX();
+   }
+   dirty=false;lastPress=-1;return;
+  }
+  if(!showing){
+   // Consume each position once, without presenting a hidden pointer.
+   // Otherwise the first visible tick measures the whole gap as one step.
+   if(motion.started)trackMotion(p,down,t,dt);
+   draw.exposure.reset();lastPress=-1;
+   return;
+  }
+ }else if(roleGap.active()){
+  roleGap.finish(current,p,down,t);
+  dirty=true; // Repaint even if Windows returns the same role at rest.
+ }
+ bool changedRole=current>=0&&pass.role!=current;
  HWND under=rootWindowAt(ci.ptScreenPos);
- updateVisual(current,under,t);
- if(changedRole||trace.lastVisual!=pass.visual){
+ // Advance the existing morph, but never select VIS_NORMAL for a private
+ // image. The first known role after the gap decides the next transition.
+ if(current>=0)updateVisual(current,under,t);
+ if(trace.active&&(changedRole||trace.lastVisual!=pass.visual)){
   trace.line("VISUAL role=%d visual=%d transition=%d keepArrow=%d",current,pass.visual,int(pass.transition(t)),int(dragStart.keepArrow(t)));
   trace.lastVisual=pass.visual;
  }
@@ -767,10 +813,11 @@ void tick(){
   lastPress=-1;
   if(!advance(p,down,t,dt)){pauseFX();return;}
  }
- // Even an idle cursor needs a new display route when Win+V opens over it.
- bool input=usePixels()&&inputPanel.touches(ci.ptScreenPos,lastMask,revision,t);
- panelRoute.select(under,identify(ci.hCursor),t,input);
- if((!idle||bridges.pending||usePixels())&&!syncRoles(t,current))pauseFX();
+ panelRoute.select(under,actual,t);
+ // Keep the previous role ready along with the arrow. No private handle is
+ // passed to SetSystemCursor, and the application keeps its own hit testing.
+ int bridge=current>=0?current:pass.role;
+ if((!idle||bridges.pending||usePixels())&&!syncRoles(t,bridge))pauseFX();
  dirty=false;
 }
 void toggle(){
@@ -786,7 +833,23 @@ bool setShortcut(bool on){
  hot=on;
  return true;
 }
+// Keep the requested state separate from a failed or paused recorder.
+int setLogging(bool on){
+ if(on==loggingEnabled&&(!on||trace.good()))return int(on);
+ if(on){
+  if(!trace.start())return -3;
+  if(!loggingEnabled&&!saveOption(L"LoggingEnabled",1)){trace.stop();return -1;}
+  loggingEnabled=true;
+  if(enabled)trace.resume();
+ }else{
+  trace.pause();trace.stop();
+  loggingEnabled=false;
+  if(!saveOption(L"LoggingEnabled",0)){tooltip();return -4;}
+ }
+ tooltip();return int(on);
+}
 int getValue(int id){
+ if(id==LoggingEnabled)return !loggingEnabled?0:trace.good()?1:2;
  if(id==ReturnSpeed)return returnSpeed;
  if(id==PreviewSpeed)return previewSpeed;
  if(id==PreviewRadius)return previewRadius;
@@ -876,7 +939,7 @@ void activateProfile(int nextMaterial){
  if(wasSampling&&switching)desktop.stop();
  material=nextMaterial;loadProfile();
  if(wasSampling&&!switching&&!samplesDesktop())desktop.stop();
- inputPanel=InputPanel();draw.exposure.reset();
+ draw.exposure.reset();
  bridges.reset=true;unavailableSince=0;trace.lastSource=-9;
  if(motion.started){
   bool held=motion.held;
@@ -923,6 +986,7 @@ struct PresetBank {
  }
 } presets;
 int setValue(int id,int val){
+ if(id==LoggingEnabled)return setLogging(val!=0);
  if(id>=SavePreset&&id<=ClearPreset)return presets.command(id,val);
  if(id==0){if(enabled!=(val!=0))toggle();return getValue(0);}
  if(id==ReturnSpeed||id==PreviewSpeed||id==PreviewRadius){
@@ -1029,18 +1093,21 @@ void settingsPanel(){
 void showMenu(){
  if(menu)return;
  trace.line("TRAY_OPEN");
- if(enabled&&!usePixels()){pass=Passage();motion=Motion();if(!paint()||!syncRoles(now(),-1,true))pauseFX();}
+ if(enabled&&!usePixels()){pass=Passage();roleGap=RoleGap();motion=Motion();if(!paint()||!syncRoles(now(),-1,true))pauseFX();}
  menu=true;
  HMENU m=CreatePopupMenu();
- AppendMenu(m,MF_STRING|MF_GRAYED,0,L"Waterdrop  ·  5.44_GPT");
- wchar_t status[100];
- if(!trace.good())lstrcpyW(status,L"日志写入失败");
- else wsprintfW(status,L"%s    ·    已标记 %u 次",enabled?L"正在记录":L"已暂停",trace.markers);
- AppendMenu(m,MF_STRING|MF_GRAYED,0,status);
+ AppendMenu(m,MF_STRING|MF_GRAYED,0,L"Waterdrop  ·  5.46_GPT");
+ if(loggingEnabled){
+  wchar_t status[100];
+  if(!trace.good())lstrcpyW(status,L"诊断日志不可用");
+  else wsprintfW(status,L"%s    ·    已标记 %u 次",enabled?L"正在记录":L"已暂停",trace.markers);
+  AppendMenu(m,MF_STRING|MF_GRAYED,0,status);
+ }
  AppendMenu(m,MF_SEPARATOR,0,NULL);
- AppendMenu(m,MF_STRING|((trace.good()&&enabled)?0:MF_GRAYED),3,L"标记刚才的闪烁");
- AppendMenu(m,MF_STRING|(trace.folder[0]?0:MF_GRAYED),4,L"打开诊断日志文件夹");
- AppendMenu(m,MF_SEPARATOR,0,NULL);
+ if(loggingEnabled)AppendMenu(m,MF_STRING|((trace.good()&&enabled)?0:MF_GRAYED),3,L"标记刚才的闪烁");
+ bool hasLogs=trace.hasFolder();
+ if(hasLogs)AppendMenu(m,MF_STRING,4,L"打开诊断日志文件夹");
+ if(loggingEnabled||hasLogs)AppendMenu(m,MF_SEPARATOR,0,NULL);
  AppendMenu(m,MF_STRING,2,L"打开设置");SetMenuDefaultItem(m,2,FALSE);
  AppendMenu(m,MF_STRING,1,enabled?(hot?L"暂停，恢复原指针\tCtrl+Alt+F9":L"暂停，恢复原指针"):(hot?L"启用水滴指针\tCtrl+Alt+F9":L"启用水滴指针"));
  AppendMenu(m,MF_SEPARATOR,0,NULL);
@@ -1052,8 +1119,8 @@ void showMenu(){
  PostMessage(win,WM_NULL,0,0);DestroyMenu(m);menu=false;
  if(r==1)toggle();
  if(r==2)settingsPanel();
- if(r==3){trace.mark("tray");tooltip();}
- if(r==4){
+ if(r==3&&trace.active){trace.mark("tray");tooltip();}
+ if(r==4&&hasLogs){
   trace.flushSoon();
   if((INT_PTR)ShellExecuteW(win,L"open",trace.folder,NULL,NULL,SW_SHOWNORMAL)<=32)
    MessageBoxW(win,trace.folder,L"诊断日志文件夹",MB_OK|MB_ICONINFORMATION);
@@ -1079,6 +1146,9 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
    return 0;
   }
   if(w==pixelTimer&&menu&&!followPixels(true))pauseFX();
+  return 0;
+ case traceError:
+  if(trace.thread&&!trace.good()){trace.stop();tooltip();}
   return 0;
  case panelGet:
   if(w==PresetState)return presets.state();
@@ -1200,9 +1270,8 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR,int){
  if(!startGuard()){
   DestroyWindow(win);MessageBoxW(NULL,L"启动失败：无法建立系统指针恢复守护进程。请检查安全软件拦截，并重新尝试。",title,MB_ICONWARNING);return 5;
  }
- if(!trace.start()){
-  DestroyWindow(win);MessageBoxW(NULL,L"无法创建日志，请将水滴指针放在可写目录中。",title,MB_ICONWARNING);return 8;
- }
+ // Diagnostics are optional. An unwritable log must never block startup.
+ if(loggingEnabled)trace.start();
  if(!resumeFX()){
   DestroyWindow(win);MessageBoxW(NULL,L"启动失败：系统光标资源初始化失败。已恢复可恢复的原始光标，请确认桌面已解锁后再试。",title,MB_ICONWARNING);return 5;
  }
