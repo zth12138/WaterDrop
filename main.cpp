@@ -29,7 +29,6 @@ bool samplesDesktop(){return material==Liquid||(material==Invert&&smoothInvert);
 // the desktop. All alpha materials in B use physical-pixel composition.
 bool usePixels(){return staticCursor&&(material==Solid||samplesDesktop());}
 const char *formatName(){return usePixels()?"CUR_PIXEL":staticCursor?"CUR_XOR":"ANI";}
-const wchar_t *formatLabel(){return usePixels()?L"B · 像素锁定":staticCursor?L"B · 原生反色":L"A · 双帧 ANI";}
 DesktopTile desktop;
 LiquidLens lens;
 AlphaInverse alphaInverse;
@@ -195,7 +194,7 @@ bool matches(int i,bool exact){
  BITMAP bm={};GetObject(info.hbmMask,sizeof(bm),&bm);
  DeleteObject(info.hbmMask);if(info.hbmColor)DeleteObject(info.hbmColor);
  if(!info.hbmColor||bm.bmWidth!=bm.bmHeight)return false;
- // During an A/B change some slots still use their previous format.
+ // Track each slot separately when a fallback changes its native format.
  if(exact)return DWORD(bm.bmWidth)==slots[i].side&&
                  info.xHotspot==slots[i].hx&&info.yHotspot==slots[i].hy;
  // The recovery process has no per-slot history. Recognize either canvas.
@@ -274,7 +273,7 @@ bool startGuard(){
 void tooltip(){
  if(!trace.good())lstrcpy(ni.szTip,L"水滴指针  ·  诊断日志不可用");
  else if(!enabled)lstrcpy(ni.szTip,L"水滴指针  ·  诊断已暂停");
- else wsprintfW(ni.szTip,L"水滴指针  ·  %s  ·  已标记 %u 次  ·  %s",formatLabel(),trace.markers,
+ else wsprintfW(ni.szTip,L"水滴指针  ·  已标记 %u 次  ·  %s",trace.markers,
                 trace.hotkey?L"Ctrl + Alt + F10 标记":L"右键标记");
  Shell_NotifyIcon(NIM_MODIFY,&ni);
 }
@@ -367,12 +366,20 @@ bool paint(){
  if(!motion.started)draw.exposure.reset();
  bool resting=!busyFrame();
  bool glass=material==Liquid;
- if(!samplesDesktop()&&owns&&!dirty&&isRest&&resting)return true;
+ double t=now();
+ HWND moving=!glass&&motion.started&&motion.held?dragStart.window:NULL;
+ // The title bar follows the hotspot. A new cropped desktop image on
+ // every tick can replace an otherwise identical ANI hundreds of times.
+ // Restrict the hold to a system move, never a resize or text selection.
+ bool pin=moving&&!staticCursor&&material==Invert&&smoothInvert&&
+          pass.visual==VIS_NORMAL&&(pass.role==0||(pass.role==6&&dragStart.fromArrow));
+ if(!pin)desktop.releaseMove(t);
+ if((!samplesDesktop()||(pin&&desktop.pinned(moving)))&&owns&&!dirty&&isRest&&resting)return true;
  isRest=resting;
  static Mask frame;
  // Smooth inversion and glass both start with a neutral coverage mask.
  draw.rawMask=samplesDesktop();draw.keyline=outline&&!draw.rawMask;draw.invert=material!=Solid;draw.bounce=springFX?elasticity:0;
- double t=now(),mix=pass.blend(t);
+ double mix=pass.blend(t);
  double width=chosenWidth();
  if(mix>=.999)draw.render(motion,frame,width,trail,clickFX,pass.visual,pass.visualRole,max(0.,t-pass.visualSince),motion.held);
  else draw.renderMorph(motion,frame,width,trail,clickFX,
@@ -383,11 +390,10 @@ bool paint(){
   GlassImage background;
   static bool previousLive=false;
   bool unchanged=false;
-  HWND moving=!glass&&motion.held?dragStart.window:NULL;
   if(motion.started){
    background=desktop.image((int)motion.prev.x,(int)motion.prev.y,frame,t,refreshHz,
                             pass.moving(t)||motion.speed>2.||motion.pose.amount>.01,unchanged,moving,
-                            !glass&&dragStart.prime);
+                            !glass&&dragStart.prime,pin);
    dragStart.prime=false;
   }
   if(!motion.started||background.pixels)unavailableSince=0;
@@ -403,22 +409,24 @@ bool paint(){
    previousLive=false;
    DragOffset drag;
    RECT before,after;
-   bool aligned=moving&&desktop.capturedRect(moving,before)&&GetWindowRect(moving,&after);
+   bool aligned=moving&&!desktop.holdingSample()&&desktop.capturedRect(moving,before)&&GetWindowRect(moving,&after);
    alignedWindow=aligned;
    // Reuse only the background, never the rendered frame. The click spring
    // and the ripple keep advancing while the first move sample is pending.
    if(!motion.held||aligned)desktop.clearPress();
    if(aligned){
     drag.track(before,after,(int)motion.prev.x-frame.hx,(int)motion.prev.y-frame.hy);
-   }else if(motion.held&&(moving||!background.pixels)){
+   }else if(!desktop.holdingSample()&&motion.held&&(moving||!background.pixels)){
     GlassImage prior=desktop.pressImage(frame,t);
     if(prior.pixels){background=prior;cacheUsed=true;}
    }
    alphaInverse.apply(draw,frame,outline,background,(drag.dx||drag.dy)?&drag:NULL);
   }
-  int source=cacheUsed?3:alignedWindow?2:background.pixels?1:0;
+  int source=background.pixels&&desktop.holdingSample()?(desktop.pinned(moving)?4:5):
+             cacheUsed?3:alignedWindow?2:background.pixels?1:0;
   if(source!=trace.lastSource){
-   trace.line("BACKGROUND source=%s",cacheUsed?"press-cache":alignedWindow?"window":background.pixels?"desktop":"fallback");
+   const char *names[]={"fallback","desktop","window","press-cache","move-held","move-refresh"};
+   trace.line("BACKGROUND source=%s",names[source]);
    trace.lastSource=source;
   }
  }
@@ -549,6 +557,12 @@ bool syncRoles(double t,int current,bool preload=false){
   pixel.close();
   return true;
  }
+ if(desktop.pinned(dragStart.window)){
+  // All roles are still installed. Update only the active one and the
+  // arrow during capture. Resume background propagation on release.
+  bridges.pending=true;
+  return true;
+ }
  // Preserve the title-bar handoff, even if another role is next in line.
  if(current==0&&dragStart.fromArrow&&dragStart.starting(t)&&!syncRole(6))return false;
  // A background sample can change every tick. Rotate through at most two
@@ -614,7 +628,7 @@ void pauseFX(){
  enabled=false;motion=Motion();tooltip();
 }
 // Force a new publication even if the stationary cursor is byte-for-byte
-// unchanged. A/B switches must also replace every preloaded bridge.
+// unchanged. Resuming must also replace every preloaded bridge.
 bool publishFormat(const char *reason){
  panelRoute=PanelRoute();
  inputPanel=InputPanel();
@@ -650,21 +664,6 @@ bool publishFormat(const char *reason){
  trace.line("FORMAT_READY reason=%s format=%s rev=%lu installed=%d visibleWidth=%d",reason,formatName(),revision,installed,chosenWidth());
  trace.config();trace.flushSoon();
  return true;
-}
-bool switchFormat(bool useStatic){
- if(staticCursor==useStatic)return true;
- if(!enabled)return false;
- bool previous=staticCursor;
- if(samplesDesktop())desktop.stop();
- staticCursor=useStatic;
- if(!publishFormat("switch")){
-  trace.line("FORMAT_FAILED format=%s",formatName());
-  staticCursor=previous;
-  if(!publishFormat("rollback"))pauseFX();
-  tooltip();return false;
- }
- if(!saveOption(L"PixelCursor",staticCursor))trace.line("FORMAT_SAVE_FAILED format=%s",formatName());
- tooltip();return true;
 }
 bool resumeFX(){
  if(!guardian||WaitForSingleObject(guardian,0)!=WAIT_TIMEOUT)return false;
@@ -769,7 +768,6 @@ bool setShortcut(bool on){
 }
 int getValue(int id){
  if(id==29)return int(motionBlur);
- if(id==28)return int(staticCursor);
  if(id==26)return trace.good()?int(trace.markers):-1;
  if(id==27)return int(trace.hotkey);
  if(id==15)return int(dragStretch);
@@ -789,7 +787,6 @@ int getValue(int id){
 }
 int setValue(int id,int val){
  if(id==0){if(enabled!=(val!=0))toggle();return getValue(0);}
- if(id==28)return switchFormat(val!=0)?int(staticCursor):-1;
  if(id==29){
   bool on=val!=0;
   if(motionBlur==on)return on;
@@ -890,14 +887,11 @@ void showMenu(){
  if(enabled&&!usePixels()){pass=Passage();motion=Motion();if(!paint()||!syncRoles(now(),-1,true))pauseFX();}
  menu=true;
  HMENU m=CreatePopupMenu();
- AppendMenu(m,MF_STRING|MF_GRAYED,0,L"Waterdrop  ·  5.38.1_GPT");
+ AppendMenu(m,MF_STRING|MF_GRAYED,0,L"Waterdrop  ·  5.39_GPT");
  wchar_t status[100];
  if(!trace.good())lstrcpyW(status,L"日志写入失败");
  else wsprintfW(status,L"%s    ·    已标记 %u 次",enabled?L"正在记录":L"已暂停",trace.markers);
  AppendMenu(m,MF_STRING|MF_GRAYED,0,status);
- AppendMenu(m,MF_STRING|(enabled?0:MF_GRAYED),5,L"A  ·  双帧 ANI");
- AppendMenu(m,MF_STRING|(enabled?0:MF_GRAYED),6,material==Invert&&!smoothInvert?L"B  ·  原生反色 CUR":L"B  ·  像素锁定");
- CheckMenuRadioItem(m,5,6,staticCursor?6:5,MF_BYCOMMAND);
  AppendMenu(m,MF_SEPARATOR,0,NULL);
  AppendMenu(m,MF_STRING|((trace.good()&&enabled)?0:MF_GRAYED),3,trace.hotkey?L"标记刚才的闪烁\tCtrl+Alt+F10":L"标记刚才的闪烁");
  AppendMenu(m,MF_STRING|(trace.folder[0]?0:MF_GRAYED),4,L"打开诊断日志文件夹");
@@ -914,9 +908,6 @@ void showMenu(){
  if(r==1)toggle();
  if(r==2)settingsPanel();
  if(r==3){trace.mark("tray");tooltip();}
- if((r==5||r==6)&&!switchFormat(r==6)){
-  MessageBoxW(win,enabled?L"无法应用所选格式，已恢复原模式。":L"无法恢复光标格式，动效已暂停。",title,MB_ICONWARNING);
- }
  if(r==4){
   trace.flushSoon();
   if((INT_PTR)ShellExecuteW(win,L"open",trace.folder,NULL,NULL,SW_SHOWNORMAL)<=32)

@@ -15,8 +15,8 @@ using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Windows.Interop;
 using Microsoft.Win32;
-[assembly:AssemblyVersion("5.38.1.0")]
-[assembly:AssemblyInformationalVersion("5.38.1_GPT")]
+[assembly:AssemblyVersion("5.39.0.0")]
+[assembly:AssemblyInformationalVersion("5.39_GPT")]
 [assembly:AssemblyProduct("Waterdrop")]
 class PanelApp {
  [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd,int attr,ref int value,int bytes);
@@ -80,6 +80,8 @@ class PanelApp {
  [DllImport("user32",CharSet=CharSet.Unicode)] static extern IntPtr FindWindow(string cls,string name);
  [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr w,out uint pid);
  [DllImport("user32",CharSet=CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr w,uint msg,IntPtr a,IntPtr b,uint flags,uint timeout,out IntPtr result);
+ [DllImport("user32.dll",EntryPoint="PostMessageW")] static extern bool PostMessage(IntPtr w,uint msg,IntPtr a,IntPtr b);
+ const uint WM_CLOSE=0x0010;
  [DllImport("Waterdrop.Preview.dll",CallingConvention=CallingConvention.Cdecl,ExactSpelling=true)]
  static extern int preview([In,Out]int[] px,int w,int h,[In]int[] state,double t,double dt,double dpi,int mode);
  static Stream Asset(string name){return Assembly.GetExecutingAssembly().GetManifestResourceStream(name);}
@@ -120,7 +122,10 @@ class PanelApp {
   return result.ToInt32();
  }
  void Read(){
-  for(int i=0;i<v.Length;i++){int r=Call(i);if(r>=0)v[i]=r;}
+  for(int i=0;i<v.Length;i++){
+   if(i==28)continue; // Retired display-mode control. Keep preview indices stable.
+   int r=Call(i);if(r>=0)v[i]=r;
+  }
  }
  void Set(int key,int value){
   if(updating||v[key]==value)return;
@@ -346,24 +351,8 @@ class PanelApp {
   prev=t;
  }
  int checks=0;
- const int CursorFormat=28;
- void RefreshFormat(){
-  int selected=offline?0:Call(CursorFormat);
-  if(selected<0)return;
-  W<RadioButton>("FormatCur").Content=v[Material]==Invert&&v[SmoothInvert]==0?"B · 原生反色":"B · 像素锁定";
-  W<RadioButton>(selected==1?"FormatCur":"FormatAni").IsChecked=true;
-  EnablePart("CursorFormats",v[0]==1);
- }
- void ChangeFormat(int selected){
-  if(offline)return;
-  int result=Call(CursorFormat,selected);
-  RefreshFormat();
-  Text("Status",result!=selected?"未能切换格式，请查看诊断日志":
-     selected==1?(v[Material]==Invert&&v[SmoothInvert]==0?"B · 原生反色已生效":"B · 像素锁定已生效"):"A · 双帧 ANI 已生效");
- }
  void TraceStatus(){
   if(offline)return;
-  RefreshFormat();
   int marks=Call(26);
   bool writing=marks>=0&&v[0]==1;
   string label=marks<0?"诊断日志不可用":!writing?"诊断已暂停":
@@ -464,14 +453,22 @@ class PanelApp {
  void Wire(){
   Read();
   TraceStatus();
-  W<RadioButton>("FormatAni").Click+=delegate{ChangeFormat(0);};
-  W<RadioButton>("FormatCur").Click+=delegate{ChangeFormat(1);};
   Toggle(OpenOnLaunch,"LaunchPanel");Toggle(HotkeyEnabled,"Shortcut");
   Toggle(AlwaysOnTop,"PinWindow");Toggle(Acrylic,"UseGlass");
   window.Topmost=v[AlwaysOnTop]==1;
   W<Button>("SystemButton").Click+=delegate{SystemPage(!inSystem);};
   W<Button>("SystemBack").Click+=delegate{SystemPage(false);};
   W<CheckBox>("AutoStart").Click+=delegate{ChangeStartup();};
+  W<Button>("ExitProgram").Click+=delegate{
+   if(offline||!Connected()){window.Close();return;}
+   // The tray owner restores all system roles and closes this panel on WM_DESTROY.
+   if(!PostMessage(owner,WM_CLOSE,IntPtr.Zero,IntPtr.Zero)){
+    Text("Status","未能退出，请从托盘菜单选择“退出并还原”");
+    return;
+   }
+   W<Button>("ExitProgram").IsEnabled=false;
+   Text("Status","正在还原系统指针并退出…");
+  };
   W<Button>("OpenFolder").Click+=delegate{
    try{Process.Start(new ProcessStartInfo(AppDomain.CurrentDomain.BaseDirectory){UseShellExecute=true});}
    catch(Exception){Text("Status","无法打开程序文件夹");}

@@ -107,13 +107,7 @@
    <StackPanel Orientation="Horizontal">
     <Path Data="M 66,38 C 55,33 45,43 51,56 L 108,193 C 114,207 130,207 137,194 L 154,157 C 159,147 169,141 181,138 C 202,133 211,119 197,108 C 164,83 105,51 66,38 Z" Fill="#111111" Width="26" Height="26" Stretch="Uniform" VerticalAlignment="Center"/>
     <TextBlock Text="Waterdrop" Margin="10,-3,0,0" VerticalAlignment="Center" FontSize="23" FontFamily="Segoe UI Variable Display,Segoe UI" FontWeight="SemiBold"/>
-    <Border CornerRadius="11" Background="#15161427" Padding="3" Margin="17,0,0,0" VerticalAlignment="Center">
-     <UniformGrid x:Name="CursorFormats" Rows="1" Width="176">
-      <RadioButton x:Name="FormatAni" GroupName="CursorFormat" Content="A · ANI" ToolTip="全程使用双帧 ANI，拖动窗口时保留点击和移动动效。" AutomationProperties.Name="A 双帧 ANI"/>
-      <RadioButton x:Name="FormatCur" GroupName="CursorFormat" Content="B · 像素锁定" ToolTip="按设置的像素大小绘制。关闭平滑边缘的反色模式继续使用原生 CUR。" AutomationProperties.Name="B 像素锁定"/>
-     </UniformGrid>
-    </Border>
-    <Border CornerRadius="10" Background="#66FFFFFF" BorderBrush="#18000000" BorderThickness="1" VerticalAlignment="Center" Padding="10,5" Margin="10,0,0,0">
+    <Border CornerRadius="10" Background="#66FFFFFF" BorderBrush="#18000000" BorderThickness="1" VerticalAlignment="Center" Padding="10,5" Margin="17,0,0,0">
      <StackPanel Orientation="Horizontal">
       <Ellipse x:Name="TraceDot" Width="7" Height="7" Fill="#17805A" VerticalAlignment="Center" Margin="0,0,7,0"/>
       <TextBlock x:Name="TraceStatus" Text="本地日志" FontSize="12" Foreground="#29292F" VerticalAlignment="Center"/>
@@ -305,15 +299,27 @@
      </Grid>
      <Border Style="{StaticResource Rule}"/>
      <Grid Height="56">
+      <Grid.ColumnDefinitions>
+       <ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+      </Grid.ColumnDefinitions>
       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
        <TextBlock Text="Waterdrop" FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center"/>
-       <TextBlock Text="5.38.1_GPT" Margin="9,0,0,0" FontSize="12" Foreground="#62626A" VerticalAlignment="Center"/>
+       <TextBlock Text="5.39_GPT" Margin="9,0,0,0" FontSize="12" Foreground="#62626A" VerticalAlignment="Center"/>
       </StackPanel>
-      <Button x:Name="OpenFolder" AutomationProperties.Name="打开程序文件夹" HorizontalAlignment="Right"
-              Height="34" Padding="13,0" Background="#1015141A">
+      <Button x:Name="OpenFolder" Grid.Column="1" AutomationProperties.Name="打开程序文件夹"
+              Height="34" Padding="12,0" Background="#1015141A">
        <StackPanel Orientation="Horizontal">
         <Path Stroke="#323237" StrokeThickness="1.3" StrokeLineJoin="Round" Data="M1,2 H6 L8,4 H15 Q16,4 16,5 V13 H1 Z M1,6 H16" VerticalAlignment="Center"/>
         <TextBlock Text="打开程序文件夹" FontSize="13" Margin="7,0,0,0"/>
+       </StackPanel>
+      </Button>
+      <Button x:Name="ExitProgram" Grid.Column="2" Height="34" Padding="12,0" Margin="8,0,0,0"
+              Background="#10B42318" Foreground="#A32520" ToolTip="退出 Waterdrop 并还原系统指针"
+              AutomationProperties.Name="退出程序" AutomationProperties.HelpText="退出 Waterdrop 并还原系统指针">
+       <StackPanel Orientation="Horizontal">
+        <Path Stroke="#A32520" StrokeThickness="1.4" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+              Data="M8,1 H3 Q1,1 1,3 V13 Q1,15 3,15 H8 M6,8 H16 M12,4 L16,8 L12,12" VerticalAlignment="Center"/>
+        <TextBlock Text="退出程序" FontSize="13" Margin="7,0,0,0"/>
        </StackPanel>
       </Button>
      </Grid>

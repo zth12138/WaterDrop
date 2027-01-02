@@ -34,6 +34,14 @@ class DesktopTile {
  CRITICAL_SECTION mutex;
  POINT requested;
  HWND requestedWindow=NULL;
+ // Only the UI thread swaps front. Hold the exact sample that produced
+ // the last color, with its original screen-space hotspot, during a move.
+ HWND pinnedWindow=NULL;
+ double resumeUntil=0.;
+ unsigned requestEpoch=0; // protected by mutex while the worker is running
+ GlassImage pinnedImage(const Mask &frame)const{
+  return GlassImage(front->rgb,front->w,front->h,lastX-frame.hx-front->x,lastY-frame.hy-front->y);
+ }
  int extent;
  bool pending,hadImage;
  int lastX,lastY;
@@ -55,6 +63,7 @@ class DesktopTile {
   while(old&&bits&&WaitForMultipleObjects(2,events,FALSE,INFINITE)==WAIT_OBJECT_0+1){
    EnterCriticalSection(&mutex);
    POINT p=requested;int size=extent;HWND moving=requestedWindow;
+   unsigned epoch=requestEpoch;
    LeaveCriticalSection(&mutex);
    int vx=GetSystemMetrics(SM_XVIRTUALSCREEN),vy=GetSystemMetrics(SM_YVIRTUALSCREEN);
    int vw=GetSystemMetrics(SM_CXVIRTUALSCREEN),vh=GetSystemMetrics(SM_CYVIRTUALSCREEN);
@@ -74,7 +83,7 @@ class DesktopTile {
     memcpy(writer->rgb+j*w,static_cast<const DWORD*>(bits)+j*Edge,w*sizeof(DWORD));
    writer->x=x;writer->y=y;writer->w=w;writer->h=height;writer->stamp=GetTickCount64();
    EnterCriticalSection(&mutex);
-   swap(writer,ready);pending=true;
+   if(epoch==requestEpoch){swap(writer,ready);pending=true;}
    LeaveCriticalSection(&mutex);
   }
   if(old)SelectObject(mem,old);
@@ -107,6 +116,7 @@ public:
   if(thread){
    SetEvent(stopEvent);WaitForSingleObject(thread,INFINITE);CloseHandle(thread);
   }
+  pinnedWindow=requestedWindow=NULL;resumeUntil=0.;
   if(wake)CloseHandle(wake);
   if(stopEvent)CloseHandle(stopEvent);
   if(front)SecureZeroMemory(tiles,sizeof(tiles));
@@ -117,19 +127,40 @@ public:
   rect=front->windowAtCapture;
   return true;
  }
- GlassImage image(int x,int y,const Mask &frame,double time,double hz,bool moving,bool &unchanged,HWND movingWindow=NULL,bool press=false){
+ bool pinned(HWND window)const{return window&&window==pinnedWindow;}
+ bool holdingSample()const{return pinnedWindow||resumeUntil>0.;}
+ void releaseMove(double time){
+  if(!pinnedWindow)return;
+  // Keep front readable until the first new tile arrives or the grace expires.
+  pinnedWindow=NULL;resumeUntil=time+.080;nextRequest=0.;
+ }
+ GlassImage image(int x,int y,const Mask &frame,double time,double hz,bool moving,bool &unchanged,HWND movingWindow=NULL,bool press=false,bool pin=false){
   unchanged=false;
   if(thread&&WaitForSingleObject(thread,0)==WAIT_OBJECT_0){stop();nextRequest=time+1.;}
   if(!thread&&(time<nextRequest||!start())){
    if(time>=nextRequest)nextRequest=time+1.;
    return GlassImage();
   }
+  if(pinnedWindow&&(!pin||movingWindow!=pinnedWindow))releaseMove(time);
+  if(pin&&movingWindow&&!resumeUntil&&hadImage&&
+     (pinnedWindow||GetTickCount64()-front->stamp<=150)){
+   pinnedWindow=movingWindow;
+   clearPress();
+   return pinnedImage(frame);
+  }
   bool enteringMove=movingWindow&&movingWindow!=requestedWindow;
   if(pressUntil>0.&&time>=pressUntil)clearPress();
-  if(press||(enteringMove&&pressUntil<=0.))cachePress(time);
+  if(!resumeUntil&&(press||(enteringMove&&pressUntil<=0.)))cachePress(time);
   EnterCriticalSection(&mutex);
+  // Invalidate in-flight work under the same lock as the new coordinates.
+  if(resumeUntil>0.&&nextRequest==0.){++requestEpoch;pending=false;}
   bool same=hadImage&&lastX==x&&lastY==y;
+  if(pending&&resumeUntil>0.&&
+     (x<ready->x||y<ready->y||x>=ready->x+ready->w||y>=ready->y+ready->h)){
+   pending=false;nextRequest=0.;
+  }
   if(pending){
+   resumeUntil=0.;
    same=same&&ready->x==front->x&&ready->y==front->y&&ready->w==front->w&&ready->h==front->h&&
         !memcmp(ready->rgb,front->rgb,ready->w*ready->h*sizeof(DWORD));
    swap(front,ready);pending=false;
@@ -140,6 +171,10 @@ public:
   extent=moving||movingWindow||press?Edge:N;
   LeaveCriticalSection(&mutex);
   bool outside=!front->stamp||x<front->x||y<front->y||x>=front->x+front->w||y>=front->y+front->h;
+  if(resumeUntil>0.){
+   if(time>=resumeUntil){resumeUntil=0.;front->stamp=0;outside=true;}
+   else outside=false; // Wait for the new request instead of flooding the worker.
+  }
   double period=1./max(30.,min(moving?90.:60.,hz));
   // Get a window-relative sample immediately, even if the previous idle
   // capture just finished. The UI thread still never waits on the worker.
@@ -148,6 +183,7 @@ public:
    nextRequest+=period;
    SetEvent(wake);
   }
+  if(resumeUntil>0.)return pinnedImage(frame);
   hadImage=!outside&&GetTickCount64()-front->stamp<=150;
   if(!hadImage)return GlassImage();
   lastX=x;lastY=y;unchanged=same;

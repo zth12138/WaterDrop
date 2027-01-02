@@ -1,6 +1,6 @@
-Waterdrop 5.38.1_GPT 开发说明
+Waterdrop 5.39_GPT 开发说明
 
-在 Windows 使用 MinGW g++、windres 和 .NET Framework 4.8 的 WPF 与 C# 编译器。源码采用 UTF-8。在项目根目录运行 build.cmd，发布程序输出到 release\5.38.1_GPT。使用 x86 构建以匹配预览 DLL。本机使用 MinGW 4.9.2。
+在 Windows 使用 MinGW g++、windres 和 .NET Framework 4.8 的 WPF 与 C# 编译器。源码采用 UTF-8。在项目根目录运行 build.cmd，发布程序输出到 release\5.39_GPT。使用 x86 构建以匹配预览 DLL。本机使用 MinGW 4.9.2。
 主程序支持 /silent 仅启动托盘，/exit 正常退出。设置程序支持 /render 离线输出默认界面的 settings.png。field.jpg 为随包提供的背景，field.py 可用 Python 和 Pillow 重新生成。
 
 main.cpp 实现托盘、光标更新、配置和异常还原。主程序通过 WM_APP+40、41 与设置窗口交换整数参数，校验参数范围并统一持久化。关闭设置窗口后主程序保持运行。
@@ -114,3 +114,7 @@ A 模式采用 248 × 248 的双帧 ANI，显式序列 [0,1]，每步 600 jiffie
 移除 A 模式的 NativeMove、标题栏命中查询、拖动专用 CUR、尺寸补偿及暂停动效的分支。标题栏使用普通指针的运动与点击逻辑。DragStart 继续处理移动窗口时的角色识别和反色取样。DragStretch 控制主键按住时的移动拉伸。
 
 5.38.1_GPT 修正 native_cursor.h 的 ANI 文件头。anih 块的长度与 ANIHEADER 的 cbSizeOf 各占一个 DWORD，两者都为 36。编码时检查九个字段与首帧位置，RESOURCE 日志增加句柄创建、信息读取和系统错误码。首次构建优先沿用 release\5.38_GPT\Waterdrop.ini。
+
+5.38.2_GPT 首次构建沿用 release\5.38.1_GPT\Waterdrop.ini。A 模式使用平滑反色，且 Windows 已确认窗口移动、主键按住并显示普通箭头时，DesktopTile 保留上次取色的 front 和热点坐标，暂停发出新的取色请求。动效继续使用这块背景。静止轮廓直接沿用已提交的 ANI。移动期间暂停后台角色轮换，已安装的角色保留上次图像。松手或状态切换后丢弃旧位置的排队和在途采样，等待首份新采样时沿用原背景，最多 80 ms。日志中 BACKGROUND source=move-held 表示沿用移动前背景，move-refresh 表示已请求恢复实时取色。窗口缩放、文本拖选、玻璃、原生 XOR 和 B 模式保持原有行为。
+
+5.39_GPT 首次构建继承 release\5.38.2_GPT\Waterdrop.ini。移除主界面、托盘菜单和 IPC 28 的显示模式切换。保留配置读取兼容性，PixelCursor 缺省为 0。设置面板的“退出程序”校验主窗口所属进程后发送 WM_CLOSE，主程序沿用托盘的退出流程。右上角关闭按钮和 Esc 保持原行为。反色拖动闪烁记录于 ISSUES.md 的 WD-001，本版未调整取色和光标渲染。
