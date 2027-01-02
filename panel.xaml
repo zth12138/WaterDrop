@@ -20,6 +20,53 @@
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
+  <Style x:Key="PresetMenu" TargetType="ContextMenu">
+   <Setter Property="OverridesDefaultStyle" Value="True"/>
+   <Setter Property="HasDropShadow" Value="False"/>
+   <Setter Property="FontFamily" Value="Segoe UI Variable Text,Microsoft YaHei UI"/>
+   <Setter Property="FontSize" Value="13"/>
+   <Setter Property="UseLayoutRounding" Value="True"/>
+   <Setter Property="TextOptions.TextFormattingMode" Value="Display"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu">
+    <Grid Margin="10" MinWidth="166" SnapsToDevicePixels="True">
+     <Border Background="White" CornerRadius="14" IsHitTestVisible="False">
+      <Border.Effect><DropShadowEffect Color="#171721" BlurRadius="10" ShadowDepth="2" Direction="270" Opacity=".17"/></Border.Effect>
+     </Border>
+     <Border Background="#FBFBFD" CornerRadius="14" BorderThickness="1" BorderBrush="#18000000" Padding="5">
+      <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
+     </Border>
+    </Grid>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="PresetAction" TargetType="MenuItem">
+   <Setter Property="OverridesDefaultStyle" Value="True"/>
+   <Setter Property="Foreground" Value="#242428"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
+    <Border x:Name="ItemSurface" CornerRadius="9" Background="Transparent" Padding="11,0" MinHeight="36">
+     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+      <Path x:Name="Glyph" Width="16" Height="16" Margin="0,0,10,0" VerticalAlignment="Center"
+            Stroke="{TemplateBinding Foreground}" StrokeThickness="1.4" StrokeLineJoin="Round"
+            StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+            Data="M8,1.5 V10 M4.5,6.5 L8,10 11.5,6.5 M1.75,9.5 V12.5 Q1.75,14 3.25,14 H12.75 Q14.25,14 14.25,12.5 V9.5"/>
+      <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center"/>
+     </StackPanel>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsHighlighted" Value="True">
+      <Setter TargetName="ItemSurface" Property="Background" Value="#1015141A"/>
+     </Trigger>
+     <Trigger Property="Tag" Value="Clear">
+      <Setter TargetName="Glyph" Property="Data" Value="M1.75,4 H14.25 M5.75,4 V2.5 Q5.75,1.5 6.75,1.5 H9.25 Q10.25,1.5 10.25,2.5 V4 M3.25,4 L4,13 Q4.1,14.5 5.6,14.5 H10.4 Q11.9,14.5 12,13 L12.75,4 M6.5,7 V11.5 M9.5,7 V11.5"/>
+     </Trigger>
+     <MultiTrigger>
+      <MultiTrigger.Conditions><Condition Property="Tag" Value="Clear"/><Condition Property="IsHighlighted" Value="True"/></MultiTrigger.Conditions>
+      <Setter TargetName="ItemSurface" Property="Background" Value="#13B42318"/>
+     </MultiTrigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="ItemSurface" Property="Opacity" Value=".42"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+   <Style.Triggers><Trigger Property="Tag" Value="Clear"><Setter Property="Foreground" Value="#A32520"/></Trigger></Style.Triggers>
+  </Style>
   <Style TargetType="CheckBox">
    <Setter Property="VerticalAlignment" Value="Center"/><Setter Property="HorizontalAlignment" Value="Right"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
@@ -107,12 +154,6 @@
    <StackPanel Orientation="Horizontal">
     <Path Data="M 66,38 C 55,33 45,43 51,56 L 108,193 C 114,207 130,207 137,194 L 154,157 C 159,147 169,141 181,138 C 202,133 211,119 197,108 C 164,83 105,51 66,38 Z" Fill="#111111" Width="26" Height="26" Stretch="Uniform" VerticalAlignment="Center"/>
     <TextBlock Text="Waterdrop" Margin="10,-3,0,0" VerticalAlignment="Center" FontSize="23" FontFamily="Segoe UI Variable Display,Segoe UI" FontWeight="SemiBold"/>
-    <Border CornerRadius="10" Background="#66FFFFFF" BorderBrush="#18000000" BorderThickness="1" VerticalAlignment="Center" Padding="10,5" Margin="17,0,0,0">
-     <StackPanel Orientation="Horizontal">
-      <Ellipse x:Name="TraceDot" Width="7" Height="7" Fill="#17805A" VerticalAlignment="Center" Margin="0,0,7,0"/>
-      <TextBlock x:Name="TraceStatus" Text="本地日志" FontSize="12" Foreground="#29292F" VerticalAlignment="Center"/>
-     </StackPanel>
-    </Border>
    </StackPanel>
    <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
     <TextBlock x:Name="RunText" Text="已启用" Style="{StaticResource Label}" FontSize="13" Margin="0,0,9,0"/>
@@ -146,7 +187,7 @@
     <Image x:Name="Artwork" Stretch="Fill" SnapsToDevicePixels="True" RenderOptions.BitmapScalingMode="NearestNeighbor" IsHitTestVisible="False"/>
     <StackPanel HorizontalAlignment="Left" Margin="18,22,0,0" VerticalAlignment="Top" IsHitTestVisible="False">
      <TextBlock Text="实时预览" FontSize="26" FontWeight="SemiBold" Foreground="#101821"/>
-     <TextBlock x:Name="Help" Text="在这里移动或点击，试试手感" Foreground="#34343D" FontSize="14" Margin="0,7,0,0"/>
+     <TextBlock x:Name="Help" Foreground="#34343D" FontSize="14" Margin="0,7,0,0"/>
     </StackPanel>
     <Button x:Name="Backdrop" AutomationProperties.Name="切换预览背景" ToolTip="切换到彩色背景" Height="34" Width="34" VerticalAlignment="Top" HorizontalAlignment="Right" Margin="0,22,16,0" Background="#75FFFFFF" Padding="0">
      <Grid Width="18" Height="18">
@@ -171,13 +212,11 @@
    <Grid Grid.Column="2" Margin="0,18,0,5">
     <StackPanel x:Name="Options">
      <Grid Height="32"><StackPanel Orientation="Horizontal"><TextBlock Text="外观" Style="{StaticResource Heading}"/><Button x:Name="DebugTab" Content="转弯调试" Margin="14,0,0,0" Padding="10,4" FontSize="13" ToolTip="按指定速度和半径实时测试尾部弯曲"/></StackPanel>
-      <Button x:Name="Reset" HorizontalAlignment="Right" Margin="0,0,-8,0" Foreground="#626262" FontSize="13" ToolTip="还原所有外观和动效设置">
-       <StackPanel Orientation="Horizontal"><Path Stroke="#575757" StrokeThickness="1.2" StrokeLineJoin="Round" Data="M1,1 L1,5 L5,5 M1,5 A6,6 0 1 1 2,10" VerticalAlignment="Center"/><TextBlock Text="恢复默认" Margin="7,0,0,0"/></StackPanel>
+      <Button x:Name="Reset" HorizontalAlignment="Right" Margin="0,0,-8,0" Foreground="#626262" FontSize="13" ToolTip="只还原当前材质的外观、动效和调试参数">
+       <StackPanel Orientation="Horizontal"><Path Stroke="#575757" StrokeThickness="1.2" StrokeLineJoin="Round" Data="M1,1 L1,5 L5,5 M1,5 A6,6 0 1 1 2,10" VerticalAlignment="Center"/><TextBlock Text="重置当前材质" Margin="7,0,0,0"/></StackPanel>
       </Button>
      </Grid>
-     <Grid Height="32" Margin="0,7,0,0"><TextBlock Text="箭头大小" Style="{StaticResource Label}"/><TextBlock x:Name="SizeText" Style="{StaticResource Num}"/></Grid>
-     <Border Background="#0E161427" CornerRadius="11" Padding="3" Margin="0,1,0,7"><UniformGrid x:Name="Sizes" Rows="1"/></Border>
-     <Grid Height="36">
+     <Grid Height="36" Margin="0,8,0,0" ToolTip="每种材质分别保存外观、动效和调试参数">
       <TextBlock Text="指针材质" Style="{StaticResource Label}"/>
       <Border Background="#0E161427" CornerRadius="11" Padding="3" HorizontalAlignment="Right" Width="332">
        <UniformGrid x:Name="Materials" Rows="1"/>
@@ -185,7 +224,6 @@
      </Grid>
      <Grid x:Name="SolidControls" Visibility="Collapsed" Height="36" Margin="0,4,0,0">
       <TextBlock Text="动态模糊" Style="{StaticResource Label}"/>
-      <TextBlock Text="快速移动时留下渐隐拖影" FontSize="12" Foreground="#666671" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,58,0"/>
       <CheckBox x:Name="UseMotionBlur" AutomationProperties.Name="纯色动态模糊" ToolTip="沿移动轨迹添加短拖影，保持指针前缘清晰。低速和静止时自动消失。"/>
      </Grid>
      <Grid x:Name="GlassControls" Visibility="Collapsed" Height="36" Margin="0,4,0,0">
@@ -206,33 +244,55 @@
       <TextBlock Text="本地取色，不保存画面" FontSize="12" Foreground="#666671" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,58,0"/>
       <CheckBox x:Name="SmoothInvert" AutomationProperties.Name="平滑反色边缘" ToolTip="在本机逐像素反色，用透明度平滑边缘。关闭后使用系统反色并停止取色。"/>
      </Grid>
+     <Grid Height="32" Margin="0,1,0,0"><TextBlock Text="箭头大小" Style="{StaticResource Label}"/><TextBlock x:Name="SizeText" Style="{StaticResource Num}"/></Grid>
+     <Border Background="#0E161427" CornerRadius="11" Padding="3" Margin="0,1,0,4"><UniformGrid x:Name="Sizes" Rows="1"/></Border>
      <Grid Height="36"><TextBlock Text="增强轮廓" Style="{StaticResource Label}"/><CheckBox x:Name="Outline" AutomationProperties.Name="增强轮廓"/></Grid>
-     <Border Style="{StaticResource Rule}" Margin="0,9,0,9"/>
+     <Border Style="{StaticResource Rule}" Margin="0,6,0,6"/>
      <Grid Height="32"><TextBlock Text="移动拉伸" Style="{StaticResource Heading}"/><CheckBox x:Name="Stretch" AutomationProperties.Name="移动拉伸"/></Grid>
      <StackPanel x:Name="Movement">
-      <Grid Margin="0,12,0,0"><TextBlock Text="开始拉伸" Style="{StaticResource Label}"/><TextBlock x:Name="LowText" Style="{StaticResource Num}"/></Grid>
-      <Slider x:Name="Low" Minimum="200" Maximum="4800" TickFrequency="50" SmallChange="50" LargeChange="250" Margin="0,3,0,0" AutomationProperties.Name="开始拉伸速度，像素每秒"/>
-      <Grid Margin="0,9,0,0"><TextBlock Text="完全拉伸" Style="{StaticResource Label}"/><TextBlock x:Name="HighText" Style="{StaticResource Num}"/></Grid>
-      <Slider x:Name="High" Minimum="400" Maximum="5000" TickFrequency="50" SmallChange="50" LargeChange="250" Margin="0,3,0,0" AutomationProperties.Name="完全拉伸速度，像素每秒"/>
-      <Grid Margin="0,12,0,0"><TextBlock Text="响应曲线" Style="{StaticResource Label}"/>
+      <Grid Height="34" Margin="0,5,0,0">
+       <TextBlock Text="开始拉伸" Style="{StaticResource Label}"/>
+       <Slider x:Name="Low" Margin="116,0,84,0" Minimum="50" Maximum="9800" TickFrequency="50" SmallChange="50" LargeChange="250" ToolTip="从这个速度开始拉伸。想调到更高速度，可先提高「完全拉伸」。" AutomationProperties.Name="开始拉伸速度，像素每秒"/>
+       <TextBlock x:Name="LowText" Style="{StaticResource Num}"/>
+      </Grid>
+      <Grid Height="34">
+       <TextBlock Text="完全拉伸" Style="{StaticResource Label}"/>
+       <Slider x:Name="High" Margin="116,0,84,0" Minimum="250" Maximum="10000" TickFrequency="50" SmallChange="50" LargeChange="250" ToolTip="达到这个速度时，目标拉伸量为 100%。须比开始拉伸至少高 200 px/s。" AutomationProperties.Name="完全拉伸速度，像素每秒"/>
+       <TextBlock x:Name="HighText" Style="{StaticResource Num}"/>
+      </Grid>
+      <Grid Height="34">
+       <TextBlock Text="回弹速度" Style="{StaticResource Label}"/>
+       <Slider x:Name="ReturnSpeed" Margin="116,0,84,0" Minimum="10" Maximum="400" TickFrequency="5" SmallChange="5" LargeChange="25" AutomationProperties.Name="拉伸回弹速度，百分比" ToolTip="向右调，减速或停下时尾巴收得更快。1.00× 为原速，不影响点击和急转。"/>
+       <TextBlock x:Name="ReturnText" Style="{StaticResource Num}"/>
+      </Grid>
+      <Grid Margin="0,5,0,0"><TextBlock Text="响应曲线" ToolTip="控制开始与完全拉伸之间，同一移动速度对应的目标拉伸量。" Style="{StaticResource Label}"/>
        <Border Background="#0E161427" CornerRadius="11" Padding="3" HorizontalAlignment="Right" Width="332"><UniformGrid x:Name="Curves" Rows="1"/></Border>
       </Grid>
      </StackPanel>
-     <Border Style="{StaticResource Rule}" Margin="0,9,0,9"/>
+     <Border Style="{StaticResource Rule}" Margin="0,6,0,6"/>
      <Grid Height="32"><TextBlock Text="点击回弹" Style="{StaticResource Heading}"/><CheckBox x:Name="Bounce" AutomationProperties.Name="点击回弹"/></Grid>
-     <StackPanel x:Name="Force" Margin="0,11,0,0">
-      <Grid><TextBlock Text="弹性强度" Style="{StaticResource Label}"/><TextBlock x:Name="ForceText" Style="{StaticResource Num}"/></Grid>
-      <Slider x:Name="Elastic" Minimum="5" Maximum="100" TickFrequency="5" SmallChange="5" LargeChange="10" Margin="0,3,0,0" AutomationProperties.Name="弹性强度"/>
-     </StackPanel>
-     <Grid Margin="0,7,0,0" Height="36">
+      <Grid x:Name="Force" Height="34" Margin="0,5,0,0">
+       <TextBlock Text="弹性强度" Style="{StaticResource Label}"/>
+       <Slider x:Name="Elastic" Margin="116,0,84,0" Minimum="5" Maximum="100" TickFrequency="5" SmallChange="5" LargeChange="10" AutomationProperties.Name="弹性强度"/>
+       <TextBlock x:Name="ForceText" Style="{StaticResource Num}"/>
+      </Grid>
+     <Grid Margin="0,3,0,0" Height="36">
       <Grid.ColumnDefinitions><ColumnDefinition Width="1*"/><ColumnDefinition Width="1.2*"/></Grid.ColumnDefinitions>
       <Grid><TextBlock Text="点击波纹" Style="{StaticResource Label}"/><CheckBox x:Name="Ripple" AutomationProperties.Name="点击波纹"/></Grid>
       <Grid Grid.Column="1" Margin="8,0,0,0"><TextBlock Text="按住左键时拉伸" Style="{StaticResource Label}"/><CheckBox x:Name="DragStretch" AutomationProperties.Name="按住左键移动时拉伸" ToolTip="开启后，按住左键移动时继续拉伸"/></Grid>
      </Grid>
+     <Border Style="{StaticResource Rule}" Margin="0,6,0,9"/>
+     <Grid Height="34">
+      <TextBlock Text="预设" Style="{StaticResource Label}"/>
+      <UniformGrid x:Name="Presets" HorizontalAlignment="Right" Width="340" Rows="1" Columns="3" Margin="0,0,-4,0"/>
+     </Grid>
     </StackPanel>
     <StackPanel x:Name="DebugPanel" Visibility="Collapsed" Margin="0,0,0,30">
-     <Grid Height="32"><TextBlock Text="转弯调试" Style="{StaticResource Heading}"/><Button x:Name="BackToOptions" Content="返回外观" HorizontalAlignment="Right" Padding="10,4" FontSize="13"/></Grid>
-     <TextBlock Text="预览区会按设定速度沿圆周持续移动，参数变化会立即生效。" TextWrapping="Wrap" Foreground="#64646A" FontSize="13" Margin="0,12,0,16"/>
+     <StackPanel Orientation="Horizontal" Height="32">
+      <Button x:Name="BackToOptions" Content="外观" Margin="0,0,14,0" Padding="10,4" FontSize="13" AutomationProperties.Name="返回外观"/>
+      <TextBlock Text="转弯调试" Style="{StaticResource Heading}"/>
+     </StackPanel>
+     <TextBlock Text="速度和半径只影响圆周预览，按当前材质独立保存。" TextWrapping="Wrap" Foreground="#64646A" FontSize="13" Margin="0,12,0,16"/>
      <Grid Height="28"><TextBlock Text="移动速度" Style="{StaticResource Label}"/><TextBlock x:Name="DebugSpeedText" Text="1600 px/s" Style="{StaticResource Num}"/></Grid>
      <Slider x:Name="DebugSpeed" Minimum="300" Maximum="4000" TickFrequency="50" SmallChange="50" LargeChange="250" Value="1600" Margin="0,4,0,0" AutomationProperties.Name="调试预览移动速度，像素每秒"/>
      <Grid Height="28" Margin="0,20,0,0"><TextBlock Text="转弯半径" Style="{StaticResource Label}"/><TextBlock x:Name="DebugRadiusText" Text="60 px" Style="{StaticResource Num}"/></Grid>
@@ -304,7 +364,7 @@
       </Grid.ColumnDefinitions>
       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
        <TextBlock Text="Waterdrop" FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center"/>
-       <TextBlock Text="5.39_GPT" Margin="9,0,0,0" FontSize="12" Foreground="#62626A" VerticalAlignment="Center"/>
+       <TextBlock Text="5.44_GPT" Margin="9,0,0,0" FontSize="12" Foreground="#62626A" VerticalAlignment="Center"/>
       </StackPanel>
       <Button x:Name="OpenFolder" Grid.Column="1" AutomationProperties.Name="打开程序文件夹"
               Height="34" Padding="12,0" Background="#1015141A">
@@ -325,7 +385,7 @@
      </Grid>
     </StackPanel>
     <Grid VerticalAlignment="Bottom" Margin="0,0,0,3">
-     <TextBlock x:Name="Status" Text="已自动保存" FontSize="12" VerticalAlignment="Center" Foreground="#696969"/>
+     <TextBlock x:Name="Status" FontSize="12" VerticalAlignment="Center" Foreground="#696969"/>
      <TextBlock x:Name="KeyHint" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="12" Foreground="#696969" Text="暂停  Ctrl + Alt + F9"/>
     </Grid>
    </Grid>

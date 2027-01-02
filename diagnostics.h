@@ -4,10 +4,9 @@
 // Only the main process starts the recorder. The
 // recovery process must be able to restore cursors without a log or hooks.
 struct CursorTrace {
- enum { MarkKey=2, Capacity=128*1024, MaxBytes=12*1024*1024 };
- HWND owner=NULL;
+ enum { Capacity=128*1024, MaxBytes=12*1024*1024 };
  HWINEVENTHOOK hooks[3]={};
- bool hotkey=false,active=false,down=false,move=false;
+ bool active=false,down=false,move=false;
  const char *gestureFormat="none";
  unsigned markers=0,gestures=0,sets=0,failed=0,initialSets=0;
  unsigned polls=0,hidden=0,suppressed=0,unknown=0,errors=0;
@@ -74,7 +73,7 @@ struct CursorTrace {
    if(ok)file=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
    ok=ok&&file!=INVALID_HANDLE_VALUE;bytes=0;
    char header[100];
-   int len=snprintf(header,sizeof(header),"# Waterdrop 5.39_GPT continued part=%u elapsed_ms\r\n",++part);
+   int len=snprintf(header,sizeof(header),"# Waterdrop 5.44_GPT continued part=%u elapsed_ms\r\n",++part);
    if(ok)ok=writeBlock(header,len);
   }
   if(ok&&lost){
@@ -149,11 +148,11 @@ struct CursorTrace {
   return 0;
  }
  void config(){
-  line("CONFIG material=%d smooth=%d outline=%d width=%d stretch=%d dragStretch=%d ripple=%d bounce=%d speed=%d..%d hz=%.2f format=%s motionBlur=%d",
-   material,int(smoothInvert),int(outline),chosenWidth(),int(trail),int(dragStretch),int(clickFX),int(springFX),lower,upper,refreshHz,formatName(),int(motionBlur));
+  line("CONFIG material=%d smooth=%d outline=%d width=%d stretch=%d dragStretch=%d ripple=%d bounce=%d speed=%d..%d hz=%.2f format=%s motionBlur=%d returnSpeed=%d",
+   material,int(smoothInvert),int(outline),chosenWidth(),int(trail),int(dragStretch),int(clickFX),int(springFX),lower,upper,refreshHz,formatName(),int(motionBlur),returnSpeed);
  }
- bool start(HWND h){
-  owner=h;origin=now();
+ bool start(){
+  origin=now();
   wchar_t dir[MAX_PATH]={};
   if(settings[0]){
    lstrcpynW(dir,settings,MAX_PATH);
@@ -173,21 +172,19 @@ struct CursorTrace {
    if(quit)CloseHandle(quit);
    CloseHandle(file);file=INVALID_HANDLE_VALUE;DeleteCriticalSection(&lock);return false;
   }
-  hotkey=RegisterHotKey(owner,MarkKey,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,VK_F10)!=FALSE;
   hooks[0]=SetWinEventHook(EVENT_SYSTEM_CAPTURESTART,EVENT_SYSTEM_MOVESIZEEND,NULL,eventProc,0,0,WINEVENT_OUTOFCONTEXT);
   hooks[1]=SetWinEventHook(EVENT_OBJECT_SHOW,EVENT_OBJECT_HIDE,NULL,eventProc,0,0,WINEVENT_OUTOFCONTEXT);
   hooks[2]=SetWinEventHook(EVENT_OBJECT_NAMECHANGE,EVENT_OBJECT_NAMECHANGE,NULL,eventProc,0,0,WINEVENT_OUTOFCONTEXT);
-  line("START Waterdrop 5.39_GPT A/B elapsed_ms QPC render=%dx%d A=ANI(2x600j) canvasA=%dx%d inset=%d canvasB=%dx%d requested=%s",N,N,aniSide,aniSide,aniInset,N,N,formatName());
+  line("START Waterdrop 5.44_GPT A/B elapsed_ms QPC render=%dx%d A=ANI(2x600j) canvasA=%dx%d inset=%d canvasB=%dx%d requested=%s",N,N,aniSide,aniSide,aniInset,N,N,formatName());
   line("LEGEND flags=0:hidden,1:showing,2:suppressed,-1:error role=-3:error,-2:null,-1:other,0:arrow,1:text,2:nwse,3:nesw,4:we,5:ns,6:move,7:wait,8:starting,9:cross,10:pen,11:hand");
-  line("SOURCES captureMoveHook=%d cursorShowHideHook=%d cursorChangeHook=%d markHotkey=%d probeTarget_ms=2",
-       int(hooks[0]!=NULL),int(hooks[1]!=NULL),int(hooks[2]!=NULL),int(hotkey));
+  line("SOURCES captureMoveHook=%d cursorShowHideHook=%d cursorChangeHook=%d probeTarget_ms=2",
+       int(hooks[0]!=NULL),int(hooks[1]!=NULL),int(hooks[2]!=NULL));
   flushSoon();return true;
  }
  void stop(){
   if(!thread)return;
   active=false;
   for(auto &hook:hooks)if(hook){UnhookWinEvent(hook);hook=NULL;}
-  if(hotkey)UnregisterHotKey(owner,MarkKey);
   line("STOP gestures=%u marks=%u setCalls=%u failures=%u",gestures,markers,sets,failed);
   SetEvent(quit);WaitForSingleObject(thread,INFINITE);CloseHandle(thread);thread=NULL;
   CloseHandle(wake);CloseHandle(quit);
@@ -262,8 +259,9 @@ struct CursorTrace {
    if(frame.b[k]||!(frame.a[k/8]&(128>>(k&7))))++pixels;
    if(frame.b[k]>>24)++opaque;
   }
-  line("%s rev=%lu pixels=%u alphaPixels=%u hotspot=%d,%d stretch=%.3f press=%.3f drive=%.3f",
-       baseline?"BASE_FRAME":"FRAME",revision,pixels,opaque,frame.hx,frame.hy,motion.pose.amount,motion.squash,motion.amount);
+  line("%s rev=%lu pixels=%u alphaPixels=%u hotspot=%d,%d stretch=%.3f press=%.3f drive=%.3f holdDir=%d braking=%d",
+       baseline?"BASE_FRAME":"FRAME",revision,pixels,opaque,frame.hx,frame.hy,motion.pose.amount,motion.squash,motion.amount,
+       int(motion.stopping),int(motion.reversing));
  }
  void publish(int i,double begin,BOOL ok,DWORD error,bool restoring=false){
   ++sets;if(!ok)++failed;

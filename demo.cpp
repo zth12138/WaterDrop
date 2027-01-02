@@ -11,7 +11,11 @@ extern "C" __declspec(dllexport) int preview(unsigned *pixels,int width,int heig
  static V cursor;
  double previewScale=width/(420.*max(.5,dpi));
  if(t<=0){m=Motion();cursor=V(width*.28,height*.56);d.exposure.reset();}
- bool expose=v[5]==0&&v[29]&&(mode==1||mode==3);
+ bool animate=mode==1||mode==3||mode==4;
+ bool expose=v[5]==0&&v[29]&&animate;
+ auto advance=[&](bool down,double elapsed){
+  m.update(cursor,down,elapsed,v[3],v[8]*previewScale,v[9]*previewScale,v[10],v[6],v[15],v[11]*previewScale,v[30],previewScale);
+ };
  // Trace a large square, then a diagonal and a Z-shaped return route.
  // Each segment has a short human-like ease-in/ease-out and a visible corner pause.
  if(mode==1){
@@ -50,9 +54,28 @@ extern "C" __declspec(dllexport) int preview(unsigned *pixels,int width,int heig
  double stepDt=max(.0001,min(.060,dt));
  V delta=cursor-m.prev;
  if(mode==1){
-  if(delta.mag()>0)cursor=m.prev+delta.limit(6000.*stepDt*previewScale);
+  double limit=StretchSettings::speedLimit(v[9])*previewScale;
+  if(delta.mag()>0)cursor=m.prev+delta.limit(limit*stepDt);
  }
- if(mode==3){
+ if(mode==4){
+  // A single stroke ending at the idle hotspot gives even a slow tail time
+  // to settle fully. Sample the short stroke independently of WPF frame rate.
+  V start(width*.80,height*.10),end(width*.28,height*.56);
+  double rate=min(StretchSettings::speedLimit(v[9]),max(3200.,v[9]*1.25))*previewScale;
+  // At high thresholds a stage-width stroke ends before the speed filter
+  // catches up. Extend the run-up offstage, keeping the stopping point fixed.
+  double travel=max(.14,(end-start).mag()/rate);
+  start=end+(start-end).norm()*(rate*travel);
+  int steps=max(1,(int)ceil(stepDt/.002));
+  double sub=stepDt/steps;
+  for(int i=0;i<steps;i++){
+   double u=clamp1((t-(steps-1-i)*sub)/travel);
+   cursor=start*(1.-u)+end*u;
+   if(t<=0.||dt>.12){m.reset(cursor);break;}
+   if(expose)d.exposure.sample(cursor);
+   advance(false,sub);
+  }
+ }else if(mode==3){
   double targetSpeed=max(100.,double(v[16]));
   double targetRadius=max(10.,double(v[17]));
   double scale=previewScale;
@@ -75,9 +98,10 @@ extern "C" __declspec(dllexport) int preview(unsigned *pixels,int width,int heig
     double angle=targetSpeed/targetRadius*tau;
     cursor=V(width*.5+rr*cos(angle),height*.54+rr*sin(angle));
     if(expose)d.exposure.sample(cursor);
-    m.update(cursor,false,sub,v[3],v[8]*previewScale,v[9]*previewScale,v[10],v[6],v[15],v[11]*previewScale);
+    advance(false,sub);
    }
-  } }else m.update(cursor,press,stepDt,v[3],v[8]*previewScale,v[9]*previewScale,v[10],v[6],v[15],v[11]*previewScale);
+  }
+ }else advance(press,stepDt);
  bool liquid=v[5]==2;
  if(expose&&!m.reversing)d.exposure.resolve(cursor,dt,m.turnRate,previewScale);
  else d.exposure.reset();
@@ -116,7 +140,7 @@ extern "C" __declspec(dllexport) int preview(unsigned *pixels,int width,int heig
    c=j;
   }
  }
- return (int)(m.speed*((mode==1||mode==3)?1.0/previewScale:dpi));
+ return (int)(m.speed*(animate?1.0/previewScale:dpi));
 }
 
 

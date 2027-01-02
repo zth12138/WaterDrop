@@ -35,6 +35,12 @@ struct Mask{
  bool same(const Mask &m)const{return hx==m.hx&&hy==m.hy&&!memcmp(a,m.a,sizeof(a))&&!memcmp(b,m.b,sizeof(b));}
 };
 #include "motion_blur.h"
+namespace StretchSettings {
+ const int minStart=50,maxFull=10000,gap=200;
+ const int minReturn=10,maxReturn=400;
+ // Retain the original velocity clamp throughout the old slider range.
+ inline double speedLimit(double high,double scale=1.){return max(6000.*scale,high*1.20);}
+}
 // A monotone curve with zero slope at both endpoints, including the biased presets.
 double response(double t,int curve){
  t=clamp1(t);
@@ -47,6 +53,10 @@ struct Motion {
  double speed,age,amount,fastTime,quietTime,turnRate,turnQuiet,curl,curlRate,dirRate;
  bool held,started,streak,turnStarted,reversing;
  double squash=0,rate=0,pressAge=10;
+ // Net travel from the last reliable sample, in the same backward direction
+ // as 'back'. Small opposite samples cancel instead of adding up as turns.
+ V stopTravel;
+ bool stopping=false;
  // Only the silhouette is filtered. Input, hit testing and corner detection
  // use the current sample. Both sides of a role morph read the same pose.
  struct StretchPose {
@@ -76,7 +86,7 @@ struct Motion {
   // Fade the existing bend on a missing sample or a stop. Never feed a
   // direction reversal into the arc, and keep the old axis until retracted.
   double k=speed>400.?max(-.055,min(.055,-.75*turnRate/max(450.,speed))):0.;
-  double side=reversing?0.:max(-1.,min(1.,vel.dot(V(-back.y,back.x))/1100.));
+  double side=(!moving||reversing)?0.:max(-1.,min(1.,vel.dot(V(-back.y,back.x))/1100.));
   double blend=1.-exp(-dt/(reversing?.006:.011));
   pose.curvature+=(k-pose.curvature)*blend;
   pose.bend+=(side-pose.bend)*blend;
@@ -100,7 +110,7 @@ struct Motion {
  }
  Motion():speed(0),age(2),amount(0),fastTime(0),quietTime(0),turnRate(0),turnQuiet(0),curl(0),curlRate(0),dirRate(0),held(false),started(false),streak(false),turnStarted(false),reversing(false){}
  void reset(V p){*this=Motion();prev=p;started=true;}
- void update(V p,bool down,double dt,bool doClick,int low=1100,int high=2400,int curve=1,bool springOn=true,bool stretchHeld=false,double cursorWidth=54.){
+ void update(V p,bool down,double dt,bool doClick,int low=1100,int high=2400,int curve=1,bool springOn=true,bool stretchHeld=false,double cursorWidth=54.,int returnSpeed=100,double inputScale=1.){
   if(!started||dt>.12||(p-prev).mag()>640){
    // A gap while Windows starts a move must not synthesize a second press.
    bool stillHeld=started&&held&&down;
@@ -109,11 +119,41 @@ struct Motion {
 
   dt=max(.001,min(.060,dt));
   V d=prev-p;prev=p;
-  V target=(d*(1./dt)).limit(6000);
+  V target=(d*(1./dt)).limit(StretchSettings::speedLimit(high,inputScale));
   double wanted=target.mag();
-  double vthr=min(120.,low*.25);
+  double vthr=min(120.*inputScale,low*.25);
   bool fast=wanted>vthr;
   V rawDir=fast?target.norm():V();
+
+  // A short final sample can have an arbitrary angle on an integer pixel
+  // grid. Gate direction, not the pointer position or the speed of extension.
+  bool resumed=false;
+  const double stepLength=d.mag(),confirm=4.*inputScale;
+  if(max(amount,pose.amount)<.02||back.mag()<.5){
+   stopping=false;
+   if(!fast&&!reversing&&speed<vthr){back=V();dirRate=0.;}
+  }else{
+   V reference=reversing?revDir:back;
+   bool aligned=d.dot(reference)>=.94*stepLength;
+   if(!stopping&&stepLength<confirm&&(!fast||wanted<speed*.55||!aligned)){
+    stopping=true;stopTravel=V();
+   }
+   if(stopping){
+    stopTravel=stopTravel+d;
+    if(fast&&(stepLength>=confirm||stopTravel.mag()>=confirm)){
+     // One decisive sample or sustained travel confirms the new heading.
+     if(stepLength<confirm)rawDir=stopTravel.norm();
+     target=rawDir*wanted;
+     stopping=false;resumed=true;
+     vel=target;turnStarted=false;dirRate=0.;
+    }else{
+     // Keep the last visible axis. Forward travel can still drive slow
+     // stretching, but a stray sideways pixel must not drive the spring.
+     if(!aligned)wanted=0.;
+     fast=false;target=V();dirRate=0.;
+    }
+   }
+  }
   vel=vel+(target-vel)*(1.-exp(-dt/.018));
   speed+=(wanted-speed)*(1.-exp(-dt/(wanted>speed?.017:.028)));
   double measured=speed;
@@ -127,12 +167,15 @@ struct Motion {
   // Compare this frame's turn with the recent angular-rate estimate. Smooth
   // circles follow the prediction, while a sharp corner produces an excess.
   double spin=0.,excess=0.;
-  if(fast&&lastDir.mag()>.5){
-   double da=atan2(lastDir.x*rawDir.y-lastDir.y*rawDir.x,lastDir.dot(rawDir));
-   spin=da/dt;
+  V prior=resumed?back:lastDir;
+  if(fast&&prior.mag()>.5){
+   double da=atan2(prior.x*rawDir.y-prior.y*rawDir.x,prior.dot(rawDir));
+   // A heading acquired after a stop is a direction, not angular velocity.
+   if(!resumed)spin=da/dt;
    excess=abs(da-dirRate*dt);
   }
-  lastDir=fast?rawDir:V();  if(back.mag()<.5&&fast)back=rawDir;
+  lastDir=fast?rawDir:V();
+  if(back.mag()<.5&&fast)back=rawDir;
   if(fast&&!reversing&&(excess>.50||back.dot(rawDir)<-.25)){
    reversing=true;revDir=rawDir;
    amount=pose.amount; // Brake from the visible length, without filter lag.
@@ -174,11 +217,17 @@ struct Motion {
    if(!held)amount=min(amount,pose.amount);
    aim=0;streak=false;fastTime=quietTime=0.;
   }
+  if(stopping)aim=min(aim,amount);
   if(reversing)aim=0.;
   double previous=amount;
   double tau=aim>amount?.023:.039;
   double lim=dt*15.;
   if(reversing){tau=.014;lim=dt*24.;}
+  else if(aim<amount){
+   // Scale both the initial rate limit and the exponential settling tail.
+   const double scale=max(StretchSettings::minReturn,min(StretchSettings::maxReturn,returnSpeed))*.01;
+   tau/=scale;lim*=scale;
+  }
   double step=(aim-amount)*(1.-exp(-dt/tau));
   amount+=max(-lim,min(lim,step));
   if(amount<.008&&aim<.008)amount=0;

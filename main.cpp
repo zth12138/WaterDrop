@@ -17,7 +17,7 @@ HCURSOR arrow;
 HANDLE guardian;
 bool interactive=false;
 bool enabled=false,owns=false,dirty=true,trail=true,clickFX=true,hot=false,menu=false;
-int strength=1,sz=0;
+int sz=0;
 bool outline=false,springFX=true,dragStretch=false;
 enum Material { Solid=0, Invert=1, Liquid=2 };
 int material=Invert,refraction=70,blur=55;
@@ -33,7 +33,9 @@ DesktopTile desktop;
 LiquidLens lens;
 AlphaInverse alphaInverse;
 double unavailableSince=0;
-// Panel IDs 16 and 17 are reserved for the local circle preview.
+// Preview settings share the current material's profile, not its live motion.
+enum ProfileOption { PreviewSpeed=16, PreviewRadius=17, ReturnSpeed=30 };
+int previewSpeed=1600,previewRadius=60,returnSpeed=100;
 enum SystemOption { OpenOnLaunch=18, HotkeyEnabled, AlwaysOnTop, Acrylic };
 bool openOnLaunch=true,hotkeyEnabled=true,alwaysOnTop=false,acrylic=true;
 int lower=1100,upper=2400,curve=1,elasticity=65;
@@ -41,14 +43,45 @@ const UINT panelGet=WM_APP+40,panelSet=WM_APP+41,openPanel=WM_APP+42;
 HANDLE panelProcess=NULL;
 int autoWidth=54;
 wchar_t settings[MAX_PATH]={};
-int readSetting(const wchar_t *key,int def,int maxVal){
- unsigned int n=GetPrivateProfileInt(L"Waterdrop",key,def,settings);
+int readSetting(const wchar_t *key,int def,int maxVal,const wchar_t *section=L"Waterdrop"){
+ unsigned int n=GetPrivateProfileInt(section,key,def,settings);
  return n<=(unsigned)maxVal?(int)n:def;
 }
-bool saveOption(const wchar_t *key,int n){
+bool saveOption(const wchar_t *key,int n,const wchar_t *section=L"Waterdrop"){
  if(!settings[0])return false;
  wchar_t value[16];wsprintfW(value,L"%d",n);
- return WritePrivateProfileString(L"Waterdrop",key,value,settings);
+ return WritePrivateProfileString(section,key,value,settings);
+}
+const wchar_t *profileSection(){
+ static const wchar_t *const names[]={L"Solid",L"Invert",L"Liquid"};
+ return names[material];
+}
+int readProfile(const wchar_t *key,int def,int maxVal){
+ // Legacy settings seed all three materials. Never write profile changes
+ // back to the seed, even before the other materials have been opened.
+ return readSetting(key,readSetting(key,def,maxVal),maxVal,profileSection());
+}
+bool saveProfile(const wchar_t *key,int value){
+ return saveOption(key,value,profileSection());
+}
+void loadProfile(){
+ const int strength=readProfile(L"Motion",1,2);
+ sz=readProfile(L"Size",0,5);
+ trail=readProfile(L"Stretch",1,1)!=0;clickFX=readProfile(L"Click",1,1)!=0;
+ outline=readProfile(L"Outline",0,1)!=0;
+ smoothInvert=readProfile(L"SmoothInvert",1,1)!=0;
+ motionBlur=readProfile(L"MotionBlur",1,1)!=0;
+ refraction=readProfile(L"GlassRefraction",70,100);
+ blur=readProfile(L"GlassBlur",55,100);
+ springFX=readProfile(L"Bounce",1,1)!=0;
+ dragStretch=readProfile(L"DragStretch",0,1)!=0;
+ elasticity=max(5,readProfile(L"Elasticity",65,100));
+ curve=readProfile(L"Curve",1,2);
+ lower=max(StretchSettings::minStart,readProfile(L"StartSpeed",strength==0?1500:strength==2?800:1100,StretchSettings::maxFull-StretchSettings::gap));
+ upper=max(lower+StretchSettings::gap,readProfile(L"FullSpeed",strength==0?3300:strength==2?1750:2400,StretchSettings::maxFull));
+ returnSpeed=max(StretchSettings::minReturn,readProfile(L"ReturnSpeed",100,StretchSettings::maxReturn));
+ previewSpeed=max(300,readProfile(L"PreviewSpeed",1600,4000));
+ previewRadius=max(20,readProfile(L"PreviewRadius",60,150));
 }
 void readSize(){
  HKEY key=NULL;
@@ -73,25 +106,13 @@ void loadConfig(){
  wchar_t *end=wcsrchr(settings,L'\\');
  if(!end){settings[0]=0;return;}
  lstrcpy(end+1,L"Waterdrop.ini");
- sz=readSetting(L"Size",0,5);strength=readSetting(L"Motion",1,2);
- trail=readSetting(L"Stretch",1,1)!=0;clickFX=readSetting(L"Click",1,1)!=0;
- outline=readSetting(L"Outline",0,1)!=0;
  material=readSetting(L"Material",readSetting(L"Invert",1,1),Liquid);
  staticCursor=readSetting(L"PixelCursor",0,1)!=0;
- smoothInvert=readSetting(L"SmoothInvert",1,1)!=0;
- motionBlur=readSetting(L"MotionBlur",1,1)!=0;
- refraction=readSetting(L"GlassRefraction",70,100);
- blur=readSetting(L"GlassBlur",55,100);
- springFX=readSetting(L"Bounce",1,1)!=0;
- dragStretch=readSetting(L"DragStretch",0,1)!=0;
+ loadProfile();
  openOnLaunch=readSetting(L"OpenOnLaunch",1,1)!=0;
  hotkeyEnabled=readSetting(L"HotkeyEnabled",1,1)!=0;
  alwaysOnTop=readSetting(L"AlwaysOnTop",0,1)!=0;
  acrylic=readSetting(L"Acrylic",1,1)!=0;
- elasticity=max(5,readSetting(L"Elasticity",65,100));
- curve=readSetting(L"Curve",1,2);
- lower=max(200,readSetting(L"StartSpeed",strength==0?1500:strength==2?800:1100,4800));
- upper=max(lower+200,readSetting(L"FullSpeed",strength==0?3300:strength==2?1750:2400,5000));
 }
 int chosenWidth(){const int options[]={autoWidth,36,45,54,63,72};return options[sz];}
 
@@ -273,8 +294,7 @@ bool startGuard(){
 void tooltip(){
  if(!trace.good())lstrcpy(ni.szTip,L"水滴指针  ·  诊断日志不可用");
  else if(!enabled)lstrcpy(ni.szTip,L"水滴指针  ·  诊断已暂停");
- else wsprintfW(ni.szTip,L"水滴指针  ·  已标记 %u 次  ·  %s",trace.markers,
-                trace.hotkey?L"Ctrl + Alt + F10 标记":L"右键标记");
+ else wsprintfW(ni.szTip,L"水滴指针  ·  已标记 %u 次  ·  右键标记",trace.markers);
  Shell_NotifyIcon(NIM_MODIFY,&ni);
 }
 NativeCursor<aniSide> aniCursor;
@@ -690,7 +710,7 @@ bool advance(V p,bool down,double t,double dt){
  bool moved=motion.started&&(motion.prev.x!=p.x||motion.prev.y!=p.y);
  if(moved)pass.lastMove=t;
  // Windows still handles hit testing and drag actions for the selected role.
- motion.update(p,down,dt,clickFX,lower,upper,curve,springFX,dragStretch,chosenWidth());
+ motion.update(p,down,dt,clickFX,lower,upper,curve,springFX,dragStretch,chosenWidth(),returnSpeed);
  bool movingShape=pass.visual==VIS_NORMAL||pass.visual==VIS_LINK||
                   (pass.visual==VIS_PRECISION&&pass.visualRole==1);
  if(material==Solid&&motionBlur&&movingShape&&!motion.reversing)
@@ -767,9 +787,10 @@ bool setShortcut(bool on){
  return true;
 }
 int getValue(int id){
+ if(id==ReturnSpeed)return returnSpeed;
+ if(id==PreviewSpeed)return previewSpeed;
+ if(id==PreviewRadius)return previewRadius;
  if(id==29)return int(motionBlur);
- if(id==26)return trace.good()?int(trace.markers):-1;
- if(id==27)return int(trace.hotkey);
  if(id==15)return int(dragStretch);
  if(id==22)return refraction;
  if(id==23)return blur;
@@ -785,19 +806,146 @@ int getValue(int id){
              elasticity,lower,upper,curve,chosenWidth(),autoWidth,int(hot)};
  return id>=0&&id<14?vals[id]:-1;
 }
+// Presets snapshot effective values, including values inherited from a
+// pre-5.40 INI. Live profile edits never write to the snapshot sections.
+enum PresetAction { PresetState=31, SavePreset, ApplyPreset, ReplacePreset, ClearPreset };
+struct PresetField { int id; const wchar_t *key; int lo,hi; };
+const PresetField presetFields[]={
+ {1,L"Size",0,5},{2,L"Stretch",0,1},{3,L"Click",0,1},{4,L"Outline",0,1},
+ {6,L"Bounce",0,1},{7,L"Elasticity",5,100},
+ {8,L"StartSpeed",StretchSettings::minStart,StretchSettings::maxFull-StretchSettings::gap},
+ {9,L"FullSpeed",StretchSettings::minStart+StretchSettings::gap,StretchSettings::maxFull},
+ {10,L"Curve",0,2},{15,L"DragStretch",0,1},{PreviewSpeed,L"PreviewSpeed",300,4000},
+ {PreviewRadius,L"PreviewRadius",20,150},{22,L"GlassRefraction",0,100},
+ {23,L"GlassBlur",0,100},{25,L"SmoothInvert",0,1},{29,L"MotionBlur",0,1},
+ {ReturnSpeed,L"ReturnSpeed",StretchSettings::minReturn,StretchSettings::maxReturn}
+};
+struct Preset {
+ int values[ReturnSpeed+1]={};
+ bool used=false,valid=false;
+ void capture(){
+  for(const auto &field:presetFields)values[field.id]=getValue(field.id);
+  used=valid=true;
+ }
+ bool matches()const{
+  if(!valid)return false;
+  for(const auto &field:presetFields)if(values[field.id]!=getValue(field.id))return false;
+  return true;
+ }
+ void read(const wchar_t *section){
+  wchar_t keys[512]={};
+  used=GetPrivateProfileStringW(section,NULL,L"",keys,512,settings)>0;
+  valid=used;
+  if(!used)return;
+  for(const auto &field:presetFields){
+   int n=readSetting(field.key,-1,field.hi,section);
+   if(n<field.lo){valid=false;return;}
+   values[field.id]=n;
+  }
+  valid=values[9]>=values[8]+StretchSettings::gap;
+ }
+ bool write(const wchar_t *section,bool live)const{
+  if(!valid||!settings[0])return false;
+  // Commit the two speed thresholds and the other controls in one call.
+  // Preserve any unrelated live keys from other versions.
+  wchar_t block[4096]={},old[4096]={};
+  size_t pos=0;
+  for(const auto &field:presetFields){
+   if(pos+32>=4096)return false;
+   pos+=wsprintfW(block+pos,L"%s=%d",field.key,values[field.id])+1;
+  }
+  if(live){
+   if(GetPrivateProfileSectionW(section,old,4096,settings)>=4094)return false;
+   for(const wchar_t *entry=old;*entry;entry+=wcslen(entry)+1){
+    const wchar_t *sep=wcschr(entry,L'=');
+    bool known=false;
+    for(const auto &field:presetFields)
+     if(sep&&wcslen(field.key)==size_t(sep-entry)&&!_wcsnicmp(entry,field.key,sep-entry)){known=true;break;}
+    if(known)continue;
+    size_t length=wcslen(entry)+1;
+    if(pos+length>=4096)return false;
+    memcpy(block+pos,entry,length*sizeof(wchar_t));pos+=length;
+   }
+  }
+  block[pos]=0;
+  return WritePrivateProfileSectionW(section,block,settings)!=FALSE;
+ }
+};
+void activateProfile(int nextMaterial){
+ bool wasSampling=samplesDesktop(),switching=material!=nextMaterial;
+ if(wasSampling&&switching)desktop.stop();
+ material=nextMaterial;loadProfile();
+ if(wasSampling&&!switching&&!samplesDesktop())desktop.stop();
+ inputPanel=InputPanel();draw.exposure.reset();
+ bridges.reset=true;unavailableSince=0;trace.lastSource=-9;
+ if(motion.started){
+  bool held=motion.held;
+  motion.reset(motion.prev);motion.held=held;
+ }
+ dirty=true;interactive=true;
+}
+struct PresetBank {
+ Preset slots[3];
+ int loaded=-1;
+ void name(int i,wchar_t *out)const{wsprintfW(out,L"%s.Preset%d",profileSection(),i+1);}
+ int state(){
+  // No disk reads on slider changes.
+  int flags=0;
+  for(int i=0;i<3;i++){
+   if(loaded!=material){
+    wchar_t section[32];name(i,section);slots[i].read(section);
+   }
+   if(slots[i].used)flags|=1<<i;
+   if(slots[i].matches())flags|=8<<i;
+   if(slots[i].used&&!slots[i].valid)flags|=64<<i;
+  }
+  loaded=material;
+  return flags;
+ }
+ int command(int action,int index){
+  // A stale panel command cannot modify another material.
+  if(index<material*3||index>=material*3+3||!settings[0])return -1;
+  int i=index-material*3;
+  loaded=-1;
+  wchar_t section[32];name(i,section);
+  Preset saved;saved.read(section);
+  if(action==ApplyPreset){
+   if(!saved.valid||!saved.write(profileSection(),true))return -1;
+   activateProfile(material);
+  }else if(action==ClearPreset){
+   if(!WritePrivateProfileStringW(section,NULL,NULL,settings))return -1;
+  }else if(action==SavePreset||action==ReplacePreset){
+   if(action==SavePreset&&saved.used)return -1;
+   saved.capture();
+   if(!saved.write(section,false))return -1;
+  }else return -1;
+  return state();
+ }
+} presets;
 int setValue(int id,int val){
+ if(id>=SavePreset&&id<=ClearPreset)return presets.command(id,val);
  if(id==0){if(enabled!=(val!=0))toggle();return getValue(0);}
+ if(id==ReturnSpeed||id==PreviewSpeed||id==PreviewRadius){
+  const wchar_t *key=id==ReturnSpeed?L"ReturnSpeed":id==PreviewSpeed?L"PreviewSpeed":L"PreviewRadius";
+  int &setting=id==ReturnSpeed?returnSpeed:id==PreviewSpeed?previewSpeed:previewRadius;
+  if(id==ReturnSpeed)val=max(StretchSettings::minReturn,min(StretchSettings::maxReturn,val));
+  else if(id==PreviewSpeed)val=max(300,min(4000,val));
+  else val=max(20,min(150,val));
+  if(setting!=val&&!saveProfile(key,val))return -1;
+  setting=val;
+  return val;
+ }
  if(id==29){
   bool on=val!=0;
   if(motionBlur==on)return on;
-  if(!saveOption(L"MotionBlur",on))return -1;
+  if(!saveProfile(L"MotionBlur",on))return -1;
   motionBlur=on;draw.exposure.reset();
   dirty=true;interactive=true;return on;
  }
  if(id==25){
   bool on=val!=0;
   if(smoothInvert==on)return on;
-  if(!saveOption(L"SmoothInvert",on))return -1;
+  if(!saveProfile(L"SmoothInvert",on))return -1;
   smoothInvert=on;
   if(material==Invert){
    if(!on)desktop.stop();
@@ -809,7 +957,7 @@ int setValue(int id,int val){
  if(id==22||id==23){
   val=max(0,min(100,val));
   if(val==getValue(id))return val;
-  if(!saveOption(id==22?L"GlassRefraction":L"GlassBlur",val))return -1;
+  if(!saveProfile(id==22?L"GlassRefraction":L"GlassBlur",val))return -1;
   (id==22?refraction:blur)=val;
   dirty=true;interactive=true;return val;
  }
@@ -829,27 +977,24 @@ int setValue(int id,int val){
  if(id==15){
   val=val!=0;
   if(dragStretch==bool(val))return val;
-  if(!saveOption(L"DragStretch",val))return -1;
+  if(!saveProfile(L"DragStretch",val))return -1;
   dragStretch=val;dirty=true;interactive=true;return val;
  }
  if(id<1||id>10)return -1;
  const wchar_t *keys[]={L"",L"Size",L"Stretch",L"Click",L"Outline",L"Material",L"Bounce",L"Elasticity",L"StartSpeed",L"FullSpeed",L"Curve"};
- const int lo[]={0,0,0,0,0,0,0,5,200,lower+200,0},hi[]={1,5,1,1,1,Liquid,1,100,upper-200,5000,2};
+ const int lo[]={0,0,0,0,0,0,0,5,StretchSettings::minStart,lower+StretchSettings::gap,0};
+ const int hi[]={1,5,1,1,1,Liquid,1,100,upper-StretchSettings::gap,StretchSettings::maxFull,2};
  val=max(lo[id],min(hi[id],val));
  if(val==getValue(id))return val;
- if(!saveOption(keys[id],val))return -1;
+ if(id==5){
+  if(!saveOption(keys[id],val))return -1;
+ }else if(!saveProfile(keys[id],val))return -1;
  switch(id){
   case 1:sz=val;break;
   case 2:trail=val;motion.amount=0;motion.pose=Motion::StretchPose();motion.streak=false;motion.fastTime=0;break;
   case 3:clickFX=val;motion.age=2;break;
   case 4:outline=val;break;
-  case 5:
-   if(samplesDesktop())desktop.stop();
-   inputPanel=InputPanel();
-   draw.exposure.reset();
-   bridges.reset=true;
-   material=val;unavailableSince=0;
-   break;
+  case 5:activateProfile(val);break;
   case 6:springFX=val;motion.squash=motion.rate=0;motion.pressAge=10;break;
   case 7:elasticity=val;break;
   case 8:lower=val;break;
@@ -887,13 +1032,13 @@ void showMenu(){
  if(enabled&&!usePixels()){pass=Passage();motion=Motion();if(!paint()||!syncRoles(now(),-1,true))pauseFX();}
  menu=true;
  HMENU m=CreatePopupMenu();
- AppendMenu(m,MF_STRING|MF_GRAYED,0,L"Waterdrop  ·  5.39_GPT");
+ AppendMenu(m,MF_STRING|MF_GRAYED,0,L"Waterdrop  ·  5.44_GPT");
  wchar_t status[100];
  if(!trace.good())lstrcpyW(status,L"日志写入失败");
  else wsprintfW(status,L"%s    ·    已标记 %u 次",enabled?L"正在记录":L"已暂停",trace.markers);
  AppendMenu(m,MF_STRING|MF_GRAYED,0,status);
  AppendMenu(m,MF_SEPARATOR,0,NULL);
- AppendMenu(m,MF_STRING|((trace.good()&&enabled)?0:MF_GRAYED),3,trace.hotkey?L"标记刚才的闪烁\tCtrl+Alt+F10":L"标记刚才的闪烁");
+ AppendMenu(m,MF_STRING|((trace.good()&&enabled)?0:MF_GRAYED),3,L"标记刚才的闪烁");
  AppendMenu(m,MF_STRING|(trace.folder[0]?0:MF_GRAYED),4,L"打开诊断日志文件夹");
  AppendMenu(m,MF_SEPARATOR,0,NULL);
  AppendMenu(m,MF_STRING,2,L"打开设置");SetMenuDefaultItem(m,2,FALSE);
@@ -935,7 +1080,9 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
   }
   if(w==pixelTimer&&menu&&!followPixels(true))pauseFX();
   return 0;
- case panelGet:return w==14?(int)motion.speed:getValue((int)w);
+ case panelGet:
+  if(w==PresetState)return presets.state();
+  return w==14?(int)motion.speed:getValue((int)w);
  case panelSet:{
   int result=setValue((int)w,(int)l);
   trace.line("SETTING id=%d result=%d",int(w),result);
@@ -975,7 +1122,6 @@ LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  case WM_SETTINGCHANGE:trace.line("SYSTEM_SETTING_CHANGE");refreshMonitor=NULL;readSize();dirty=true;interactive=true;break;
  case WM_HOTKEY:
   if(w==1&&hot)toggle();
-  else if(w==CursorTrace::MarkKey&&trace.hotkey&&enabled){trace.mark("hotkey");tooltip();}
   return 0;
  case tray:
   if(l==WM_RBUTTONUP||l==WM_CONTEXTMENU)showMenu();
@@ -1054,7 +1200,7 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR,int){
  if(!startGuard()){
   DestroyWindow(win);MessageBoxW(NULL,L"启动失败：无法建立系统指针恢复守护进程。请检查安全软件拦截，并重新尝试。",title,MB_ICONWARNING);return 5;
  }
- if(!trace.start(win)){
+ if(!trace.start()){
   DestroyWindow(win);MessageBoxW(NULL,L"无法创建日志，请将水滴指针放在可写目录中。",title,MB_ICONWARNING);return 8;
  }
  if(!resumeFX()){

@@ -15,8 +15,8 @@ using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Windows.Interop;
 using Microsoft.Win32;
-[assembly:AssemblyVersion("5.39.0.0")]
-[assembly:AssemblyInformationalVersion("5.39_GPT")]
+[assembly:AssemblyVersion("5.44.0.0")]
+[assembly:AssemblyInformationalVersion("5.44_GPT")]
 [assembly:AssemblyProduct("Waterdrop")]
 class PanelApp {
  [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd,int attr,ref int value,int bytes);
@@ -40,7 +40,9 @@ class PanelApp {
   try{return !SystemParameters.HighContrast&&Convert.ToInt32(Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","EnableTransparency",1))!=0;}
   catch{return !SystemParameters.HighContrast;}
  }
- bool scenery;
+ readonly bool[] colorBackdrop=new bool[3];
+ bool scenery{get{return colorBackdrop[v[Material]];}set{colorBackdrop[v[Material]]=value;}}
+ bool textured{get{return v[Material]==Invert||v[Material]==Liquid;}}
  Brush glassWash;
  bool refreshPending;
  void ApplyMaterial(){
@@ -88,11 +90,13 @@ class PanelApp {
  IntPtr owner;uint pid; Window window; bool updating=false;
  T W<T>(string n) where T:FrameworkElement {return (T)window.FindName(n);}
  void Text(string n,string t){W<TextBlock>(n).Text=t;}
- // IDs 16 and 17 belong to the preview, matching demo.cpp.
+ // Indices match the main process IPC and the native preview state.
  const int OpenOnLaunch=18,HotkeyEnabled=19,AlwaysOnTop=20,Acrylic=21;
  const int Material=5,Invert=1,Liquid=2,Refraction=22,GlassBlur=23,NoDesktop=24,SmoothInvert=25;
- const int MotionBlur=29;
- readonly int[] v={1,0,1,1,0,1,1,65,1100,2400,1,54,54,1,0,0,1600,60,1,1,0,1,70,55,0,1,0,0,1,1};
+ const int MotionBlur=29,ReturnSpeed=30;
+ const int ReturnPreview=4;
+ static readonly string[] Materials={"纯色","背景反色","液态玻璃"};
+ readonly int[] v={1,0,1,1,0,1,1,65,1100,2400,1,54,54,1,0,0,1600,60,1,1,0,1,70,55,0,1,0,0,1,1,100};
  Dictionary<int,CheckBox> check=new Dictionary<int,CheckBox>();
  Dictionary<int,Slider> slide=new Dictionary<int,Slider>();
  Dictionary<int,List<RadioButton>> radios=new Dictionary<int,List<RadioButton>>();
@@ -123,7 +127,7 @@ class PanelApp {
  }
  void Read(){
   for(int i=0;i<v.Length;i++){
-   if(i==28)continue; // Retired display-mode control. Keep preview indices stable.
+   if(i>=26&&i<=28)continue; // Retired diagnostics and display controls. Keep preview indices stable.
    int r=Call(i);if(r>=0)v[i]=r;
   }
  }
@@ -150,12 +154,14 @@ class PanelApp {
   if(r<0){error=true;Text("Status","未能保存，请检查文件权限");}
   else{
    v[key]=r;
+   if(key==Material)Read();
    if(key==1)v[11]=Call(11);
    if(key==0&&r!=value){error=true;Text("Status","请从托盘退出后重新打开");}
-   else if(!error)Text("Status","已自动保存");
+   else if(!error)Text("Status","");
   }
   ShowValues();
-  if(key==7||key==6||key==3)Start(2);
+  if(key==Material&&r>=0)Start(0);
+  else if(key==7||key==6||key==3)Start(2);
   else if(key==10||key==2)Start(1);
   else if(mode==0)Render(0,.006);
  }
@@ -166,26 +172,14 @@ class PanelApp {
  void SliderLink(int k,string name){
   Slider s=W<Slider>(name);slide[k]=s;
   s.ValueChanged+=delegate{Set(k,(int)Math.Round(s.Value));};
-  if(k==Refraction||k==GlassBlur)return;
-  s.PreviewMouseLeftButtonUp+=delegate{if(k==8||k==9)Start(1);else Start(2);};
+  if(k==Refraction||k==GlassBlur||k==16||k==17)return;
+  int effect=k==7?2:k==ReturnSpeed?ReturnPreview:1;
+  s.PreviewMouseLeftButtonUp+=delegate{Start(effect);};
   s.PreviewKeyUp+=delegate(object sender,KeyEventArgs e){
-   if(e.Key==Key.Right||e.Key==Key.Left||e.Key==Key.Home||e.Key==Key.End)Start(k==7?2:1);
+   if(e.Key==Key.Right||e.Key==Key.Left||e.Key==Key.Home||e.Key==Key.End||e.Key==Key.PageUp||e.Key==Key.PageDown)Start(effect);
   };
  }
- void DebugSliderLink(string name,int index){
-  Slider s=W<Slider>(name);
-  s.ValueChanged+=delegate{
-   v[index]=(int)Math.Round(s.Value);
-   Text(index==16?"DebugSpeedText":"DebugRadiusText",v[index]+(index==16?" px/s":" px"));
-   Text("DebugReadout","圆周预览 · "+v[16]+" px/s · 半径 "+v[17]+" px");
-   Text("Help","圆周调试 · "+v[16]+" px/s · 半径 "+v[17]+" px");
-   if(mode==3){
-    double t=clock.Elapsed.TotalSeconds;
-    double elapsed=Math.Max(0.0,t-prev);
-    if(elapsed>0.0){Render(t,elapsed);prev=t;}
-   }
-  };
- } void Group(int k,string name,string[] items){
+ void Group(int k,string name,string[] items){
   UniformGrid grid=W<UniformGrid>(name);
   var group=radios[k]=new List<RadioButton>();
   for(int i=0;i<items.Length;i++){
@@ -199,7 +193,7 @@ class PanelApp {
      Data=Geometry.Parse(new[]{"M0,13 C14,13 11,0 21,0","M0,13 C10,13 11,0 21,0","M0,13 C8,13 5,0 21,0"}[i]),
      VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,8,0)};
     row.Children.Add(path);row.Children.Add(new TextBlock{Text=items[i]});rb.Content=row;
-    rb.ToolTip=new[]{"接近上限才明显拉长","平滑加速，柔和收尾","较低速度就明显拉长"}[i];
+    rb.ToolTip=new[]{"渐进 · 中间速度时目标拉伸约 29%，高速时才明显拉长。","自然 · 中间速度时目标拉伸 50%，两端平缓。","灵敏 · 中间速度时目标拉伸约 71%，低速时也更容易拉长。"}[i];
    }
    rb.Checked+=delegate{Set(k,option);};
    grid.Children.Add(rb);group.Add(rb);
@@ -212,12 +206,11 @@ class PanelApp {
   if(v[0]==0)return "指针已暂停，仍可播放预览";
   if(v[Material]==Liquid)return v[NoDesktop]==1?"暂时无法读取桌面，已使用半透明指针":"移过线条或文字，观察玻璃折射";
   if(v[Material]==Invert&&v[SmoothInvert]==1&&v[NoDesktop]==1)return "暂时无法取色，已使用浅边深色指针";
-  return "在这里移动或点击，试试手感";
+  return "";
  }
  void BackdropStyle(){
-  bool glass=v[Material]==Liquid;
-  W<Button>("Backdrop").ToolTip=scenery?(glass?"切换到折射纹理":"切换到亚克力背景"):"切换到彩色背景";
-  var ink=scenery||glass?Brushes.White:Brushes.Black;
+  W<Button>("Backdrop").ToolTip=scenery?(textured?"切换到线条背景":"切换到亚克力背景"):"切换到彩色背景";
+  var ink=scenery||textured?Brushes.White:Brushes.Black;
   W<TextBlock>("Speed").Foreground=ink;
   W<TextBlock>("SpeedUnit").Foreground=ink;
  }
@@ -230,27 +223,117 @@ class PanelApp {
   Text("RunText",v[0]==1?"已启用":"已暂停");
   Text("KeyHint",v[13]==1?(v[0]==1?"暂停":"恢复")+"   Ctrl + Alt + F9":"");
   Text("ShortcutNote",v[HotkeyEnabled]==1&&v[13]==0?"快捷键不可用，解除占用后请关闭再开启":"Ctrl + Alt + F9  暂停或恢复指针动效");
-  Text("Help",mode==3?("圆周调试 · "+v[16]+" px/s · 半径 "+v[17]+" px"):IdleHelp());
+  Text("DebugSpeedText",v[16]+" px/s");Text("DebugRadiusText",v[17]+" px");
+  if(mode==3)Text("DebugReadout","圆周预览 · "+v[16]+" px/s · 半径 "+v[17]+" px");
+  Text("Help",PreviewHelp());
   W<Grid>("GlassControls").Visibility=v[Material]==Liquid?Visibility.Visible:Visibility.Collapsed;
   W<Grid>("InvertControls").Visibility=v[Material]==Invert?Visibility.Visible:Visibility.Collapsed;
   W<Grid>("SolidControls").Visibility=v[Material]==0?Visibility.Visible:Visibility.Collapsed;
   Text("RefractionText",v[Refraction]+"%");Text("BlurText",v[GlassBlur]+"%");
   BackdropStyle();
   Text("LowText",v[8]+" px/s");Text("HighText",v[9]+" px/s");
+  Text("ReturnText",(v[ReturnSpeed]/100.0).ToString("0.00")+"×");
   Text("ForceText",v[7]+"%");
   EnablePart("Movement",v[2]==1);EnablePart("Force",v[6]==1);
   updating=false;
+  ShowPresets();
+ }
+ // Preset commands are separate from the array shared with the preview DLL.
+ const int PresetState=31,SavePreset=32,ApplyPreset=33,ReplacePreset=34,ClearPreset=35;
+ readonly Button[] presetButtons=new Button[3],presetMenus=new Button[3];
+ readonly Border[] presetCells=new Border[3];
+ int presetFlags=-1,shownMaterial=-1;
+ void WirePresets(){
+  var grid=W<UniformGrid>("Presets");
+  for(int i=0;i<3;i++){
+   int slot=i;
+   var cell=presetCells[i]=new Border{CornerRadius=new CornerRadius(10),Margin=new Thickness(4,0,4,0)};
+   var row=new DockPanel();
+   var main=presetButtons[i]=new Button{Padding=new Thickness(0),FontSize=13};
+   var more=presetMenus[i]=new Button{Content="⋯",FontSize=17,Padding=new Thickness(0),Width=28};
+   var menu=new ContextMenu{PlacementTarget=cell,Placement=PlacementMode.Top};
+   var replace=new MenuItem{Header="用当前设置覆盖"};
+   var clear=new MenuItem{Header="清空预设",Tag="Clear"};
+   if(!SystemParameters.HighContrast){
+    menu.Style=(Style)window.FindResource("PresetMenu");
+    replace.Style=clear.Style=(Style)window.FindResource("PresetAction");
+    // Align the visible edge with the slot, leaving the shadow outside.
+    menu.Placement=PlacementMode.Custom;
+    menu.CustomPopupPlacementCallback=delegate(Size popup,Size target,Point offset){
+     double dpi=PreviewDpi();
+     double x=target.Width-popup.Width+10*dpi;
+     return new[]{
+      new CustomPopupPlacement(new Point(x,4*dpi-popup.Height),PopupPrimaryAxis.Horizontal),
+      new CustomPopupPlacement(new Point(x,target.Height-4*dpi),PopupPrimaryAxis.Horizontal)
+     };
+    };
+   }
+   replace.Click+=delegate{ChangePreset(slot,ReplacePreset);};
+   clear.Click+=delegate{ChangePreset(slot,ClearPreset);};
+   menu.Items.Add(replace);menu.Items.Add(clear);
+   cell.ContextMenu=menu;
+   ContextMenuService.SetPlacement(cell,menu.Placement);
+   more.Click+=delegate{menu.IsOpen=true;};
+   main.Click+=delegate{
+    ChangePreset(slot,(presetFlags&(1<<slot))==0?SavePreset:ApplyPreset);
+   };
+   DockPanel.SetDock(more,Dock.Right);row.Children.Add(more);row.Children.Add(main);
+   cell.Child=row;grid.Children.Add(cell);
+  }
+ }
+ void ShowPresets(){
+  int flags=offline?0:Call(PresetState);
+  if(flags==presetFlags&&shownMaterial==v[Material])return;
+  presetFlags=flags;shownMaterial=v[Material];
+  for(int i=0;i<3;i++){
+   bool filled=flags>=0&&(flags&(1<<i))!=0;
+   bool match=filled&&(flags&(8<<i))!=0;
+   bool broken=filled&&(flags&(64<<i))!=0;
+   string name="预设 "+(i+1);
+   var cell=presetCells[i];var main=presetButtons[i];var more=presetMenus[i];
+   cell.Background=match?Brushes.Black:new SolidColorBrush(Color.FromArgb(filled?(byte)25:(byte)13,22,20,39));
+   main.Foreground=more.Foreground=match?Brushes.White:Brushes.Black;
+   main.FontWeight=match?FontWeights.SemiBold:FontWeights.Normal;
+   main.Content=filled?name:"＋ 保存 "+(i+1);
+   main.IsEnabled=flags>=0&&!broken;
+   more.Visibility=filled?Visibility.Visible:Visibility.Collapsed;
+   ContextMenuService.SetIsEnabled(cell,filled);
+   string action=broken?"数据不完整，请覆盖或清空":match?"已应用":filled?"点击应用":"保存当前设置";
+   cell.ToolTip=flags<0?"暂时无法读取预设":Materials[shownMaterial]+" · "+name+" · "+action;
+   more.ToolTip="管理"+name;
+   AutomationProperties.SetName(main,name+"，"+action);
+   AutomationProperties.SetName(more,"管理"+name);
+  }
+ }
+ void ChangePreset(int slot,int action){
+  int material=v[Material];
+  string name=Materials[material]+" · 预设 "+(slot+1);
+  if(action==ReplacePreset||action==ClearPreset){
+   string question=action==ClearPreset?"清空这个预设？当前设置会保留。":"用当前设置覆盖这个预设？";
+   if(MessageBox.Show(window,question,name,MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+  }
+  int result=Call(action,material*3+slot);
+  if(result<0){
+   Text("Status","预设操作失败，请检查配置文件和写入权限");
+   ShowPresets();return;
+  }
+  if(action==ApplyPreset){
+   Read();ShowValues();Start(0);
+  }else ShowPresets();
+  error=false;
+  Text("Status",name+(action==ClearPreset?" 已清空":action==ApplyPreset?" 已应用":" 已保存"));
  }
  void Reset(){
-  int[] defaults={1,0,1,1,0,1,1,65,1100,2400,1};
+  int[] defaults={1,0,1,1,0,0,1,65,1100,2400,1};
   error=false;
+  // Allow a 1100 px/s lower bound even when the old upper bound was very low.
   if(v[9]<1300)Set(9,2400);
-  for(int j=1;j<defaults.Length;j++)Set(j,defaults[j]);
-  Set(15,0);
-  Set(SmoothInvert,1);
-  Set(MotionBlur,1);
-  Set(Refraction,70);Set(GlassBlur,55);
-  if(!error)Text("Status","已恢复默认并保存");
+  for(int j=1;j<defaults.Length;j++)if(j!=Material)Set(j,defaults[j]);
+  Set(15,0);Set(16,1600);Set(17,60);Set(ReturnSpeed,100);
+  if(v[Material]==Invert)Set(SmoothInvert,1);
+  else if(v[Material]==Liquid){Set(Refraction,70);Set(GlassBlur,55);}
+  else Set(MotionBlur,1);
+  if(!error)Text("Status",Materials[v[Material]]+" · 已恢复默认并保存");
   Start(1);
  }
  // Match the displayed physical pixels, including the layout transform on
@@ -309,21 +392,26 @@ class PanelApp {
  }
  void Render(double t,double dt){
   if(bmp==null)return;
-  bool glass=v[Material]==Liquid;
-  Array.Copy(scenery?bg:(glass?GlassField():blank),frame,bg.Length);
+  Array.Copy(scenery?bg:(textured?GlassField():blank),frame,bg.Length);
   int speed=0;
   speed=preview(frame,width,height,v,t,Math.Max(0.0,dt),PreviewDpi(),mode);
   // Only the small pointer is drawn on the transparent test area. The system
   // cursor uses its own desktop samples when the mouse enters the stage.
-  if(!scenery&&!glass)for(int i=0;i<frame.Length;i++)if(frame[i]==keyPixel)frame[i]=0;
+  if(!scenery&&!textured)for(int i=0;i<frame.Length;i++)if(frame[i]==keyPixel)frame[i]=0;
   bmp.WritePixels(new Int32Rect(0,0,width,height),frame,width*4,0);
   if(mode!=0||!hover)Text("Speed",speed.ToString());
+ }
+ string PreviewHelp(){
+  if(mode==1)return "大方形 + Z 形对角线路径";
+  if(mode==3)return "圆周调试 · "+v[16]+" px/s · 半径 "+v[17]+" px";
+  if(mode==ReturnPreview)return "松开滑块后，观察水滴停下时的回弹";
+  return IdleHelp();
  }
  void Start(int effect){
   mode=effect;clock.Restart();prev=0;
   W<Button>("Play").Visibility=mode==3?Visibility.Collapsed:Visibility.Visible;
   Text("DebugReadout",mode==3?("圆周预览 · "+v[16]+" px/s · 半径 "+v[17]+" px"):"圆周运动已停止");
-  Text("Help",mode==1?"大方形 + Z 形对角线路径":mode==3?("圆周调试 · "+v[16]+" px/s · 半径 "+v[17]+" px"):IdleHelp());
+  Text("Help",PreviewHelp());
   Text("PlayText",mode==1?"停止绘制":"播放动效");
   W<System.Windows.Shapes.Path>("PlayIcon").Data=Geometry.Parse(mode==1?"M0,0 H11 V11 H0 Z":"M0,1 Q0,-1 2,0 L10,5 Q12,6 10,7 L2,12 Q0,13 0,11Z");
   Text("Speed","0");
@@ -333,8 +421,10 @@ class PanelApp {
  void Frame(object sender,EventArgs args){
   if(closed||mode==0)return;
   double t=clock.Elapsed.TotalSeconds;
-  if(mode!=3&&t>=playDuration){
-   Render(playDuration,.001);
+  // Let the slowest return finish before resetting the demonstration.
+  double duration=mode==ReturnPreview?Math.Max(.95,.45+20.0/v[ReturnSpeed]):playDuration;
+  if(mode!=3&&t>=duration){
+   Render(duration,.001);
    Start(0);
    return;
   }
@@ -351,19 +441,8 @@ class PanelApp {
   prev=t;
  }
  int checks=0;
- void TraceStatus(){
-  if(offline)return;
-  int marks=Call(26);
-  bool writing=marks>=0&&v[0]==1;
-  string label=marks<0?"诊断日志不可用":!writing?"诊断已暂停":
-    "已标记 "+marks+" 次    "+(Call(27)==1?"Ctrl + Alt + F10 标记闪烁":"托盘右键标记闪烁");
-  if(W<TextBlock>("TraceStatus").Text==label)return;
-  Text("TraceStatus",label);
-  W<System.Windows.Shapes.Ellipse>("TraceDot").Fill=writing?Brushes.SeaGreen:marks<0?Brushes.Firebrick:Brushes.Gray;
- }
  void Poll(){
   if(!Connected()){window.Close();return;}
-  if(checks%10==0)TraceStatus();
   if(checks%10==0&&(v[Material]==Liquid||(v[Material]==Invert&&v[SmoothInvert]==1))){
    int missing=Call(NoDesktop);
    if(missing>=0&&missing!=v[NoDesktop]){
@@ -452,7 +531,6 @@ class PanelApp {
  }
  void Wire(){
   Read();
-  TraceStatus();
   Toggle(OpenOnLaunch,"LaunchPanel");Toggle(HotkeyEnabled,"Shortcut");
   Toggle(AlwaysOnTop,"PinWindow");Toggle(Acrylic,"UseGlass");
   window.Topmost=v[AlwaysOnTop]==1;
@@ -478,10 +556,12 @@ class PanelApp {
   Toggle(SmoothInvert,"SmoothInvert");
   Toggle(MotionBlur,"UseMotionBlur");
   SliderLink(7,"Elastic");SliderLink(8,"Low");SliderLink(9,"High");
+  SliderLink(ReturnSpeed,"ReturnSpeed");
   SliderLink(Refraction,"Refraction");SliderLink(GlassBlur,"GlassBlur");
-  Group(Material,"Materials",new[]{"纯色","背景反色","液态玻璃"});
+  Group(Material,"Materials",Materials);
   Group(1,"Sizes",new[]{"自动","36","45","54","63","72"});
   Group(10,"Curves",new[]{"渐进","自然","灵敏"});
+  WirePresets();
   W<Button>("Dismiss").Click+=delegate{window.Close();};
   W<Button>("Minimize").Click+=delegate{window.WindowState=WindowState.Minimized;};
   W<Grid>("Header").MouseLeftButtonDown+=delegate(object s,MouseButtonEventArgs e){
@@ -495,7 +575,7 @@ class PanelApp {
   W<Button>("Play").Click+=delegate{Start(mode==1?0:1);};
   W<Button>("DebugTab").Click+=delegate{W<FrameworkElement>("Options").Visibility=Visibility.Collapsed;W<FrameworkElement>("DebugPanel").Visibility=Visibility.Visible;Start(3);};
   W<Button>("BackToOptions").Click+=delegate{W<FrameworkElement>("DebugPanel").Visibility=Visibility.Collapsed;W<FrameworkElement>("Options").Visibility=Visibility.Visible;Start(0);};
-  DebugSliderLink("DebugSpeed",16);DebugSliderLink("DebugRadius",17);
+  SliderLink(16,"DebugSpeed");SliderLink(17,"DebugRadius");
   W<Button>("Reset").Click+=delegate{Reset();};
   W<Grid>("Stage").MouseEnter+=delegate{hover=true;if(mode==0)Start(0);};
   W<Grid>("Stage").MouseLeave+=delegate{hover=false;if(mode==0)Start(0);};
