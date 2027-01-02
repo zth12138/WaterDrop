@@ -14,7 +14,7 @@ static V comparisonPlate(unsigned *pixels,int width,int height,double size){
   double band=(y-y0)/max(1.,size);
   double line=smooth((1.7-fabs(band-.33)*size)/1.1);
   double dark=smooth((1.7-fabs(band-.72)*size)/1.1);
-  GlassRGB c=GlassRGB(105,167,227)*(1.f-float(up+down))+GlassRGB(216,235,251)*float(up)+GlassRGB(19,39,71)*float(down);
+  GlassRGB c=GlassRGB(GlassReference::Red,GlassReference::Green,GlassReference::Blue)*(1.f-float(up+down))+GlassRGB(216,235,251)*float(up)+GlassRGB(19,39,71)*float(down);
   c=c*float(1.-line*.68-dark*.78)+GlassRGB(245,251,255)*float(line*.68)+GlassRGB(20,54,113)*float(dark*.78);
   fill(pixels+y*width,pixels+(y+1)*width,c.rgba(1.f));
  }

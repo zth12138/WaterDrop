@@ -15,8 +15,8 @@ using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Windows.Interop;
 using Microsoft.Win32;
-[assembly:AssemblyVersion("5.58.0.0")]
-[assembly:AssemblyInformationalVersion("5.58_GPT")]
+[assembly:AssemblyVersion("5.59.0.0")]
+[assembly:AssemblyInformationalVersion("5.59_GPT")]
 [assembly:AssemblyProduct("Waterdrop")]
 class PanelApp {
  [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd,int attr,ref int value,int bytes);
@@ -95,9 +95,12 @@ class PanelApp {
  const int Material=5,Invert=1,Liquid=2,Refraction=22,GlassBlur=23,NoDesktop=24,SmoothInvert=25;
  const int MotionBlur=29,ReturnSpeed=30,ClickRipple=37,RippleUnavailable=38;
  const int RippleRange=39,RippleFrequency=40,RippleAmplitude=41;
- const int GlassStatus=42;
+ // Separate IPC commands. The 42 preview values and wave taps stay intact.
+ const int GlassStatus=42,GlassWhiteNits=43,GlassGamut=44,GlassReferenceCheck=45;
  bool compareGlass;
  int glassRoute;
+ int gamut=-1,previousGamut=100;
+ bool updatingGamut;
  readonly string[] glassRoutes={"指针已暂停","HDR 浮点取色","HDR 浮点 · 估算白电平","HDR 兼容取色","SDR 取色","检测中或兼容取色"};
  const int ReturnPreview=4;
  const int ManualWaves=8,TapLimit=16,TapStride=7;
@@ -220,10 +223,55 @@ class PanelApp {
   if(v[Material]==Invert&&v[SmoothInvert]==1&&v[NoDesktop]==1)return "暂时无法取色，已使用浅边深色指针";
   return "";
  }
+ void ShowGamut(int strength){
+  gamut=strength;
+  bool visible=compareGlass&&mode==0&&gamut>=0&&gamut<=100;
+  W<Border>("GamutCard").Visibility=visible?Visibility.Visible:Visibility.Collapsed;
+  if(!visible)return;
+  updatingGamut=true;
+  W<Slider>("GamutSlider").Value=gamut;
+  updatingGamut=false;
+  Text("GamutPercent",gamut+"%");
+  W<Button>("GamutToggle").Content=gamut==0?"开启补偿":"关闭补偿";
+ }
+ void SetGamut(int value){
+  if(updatingGamut||offline||!compareGlass||mode!=0||gamut<0||gamut>100||value==gamut)return;
+  int result=Call(GlassGamut,value);
+  if(result>=0&&result<=100){
+   if(value==0)previousGamut=gamut;
+   ShowGamut(result);
+   Text("GamutHint","指针停在左侧白角，用滚轮微调。偏青调高，偏灰调低。");
+  }else{
+   ShowGamut(gamut);Text("GamutHint","未保存，请检查当前屏幕的 HDR 状态和程序目录写入权限。");
+  }
+ }
+ bool AtLeftCorner(){
+  var stage=W<Grid>("Stage");
+  if(!hover||width<2||height<2||stage.ActualWidth<=0||stage.ActualHeight<=0)return false;
+  Point p=Mouse.GetPosition(stage);
+  double scale=width/(420*Math.Max(.5,PreviewDpi()));
+  double x=p.X*width/stage.ActualWidth-(width*.265-v[11]*scale*.5);
+  double y=p.Y*height/stage.ActualHeight-(height*.5-v[11]*scale*.5);
+  return Math.Abs(x)<=9&&Math.Abs(y)<=8;
+ }
  void ReadColorRoute(){
-  int status=offline?0:Call(GlassStatus);
+  if(!compareGlass||mode!=0||offline){
+   W<TextBlock>("ColorInfo").Visibility=Visibility.Collapsed;
+   ShowGamut(-1);return;
+  }
+  int status=Call(GlassStatus);
   if(status<0||status>=glassRoutes.Length)status=5;
   if(status!=glassRoute){glassRoute=status;Text("Help",IdleHelp());}
+  int nits=status==1||status==2?Call(GlassWhiteNits):0;
+  string label=nits>0?(status==2?"估算值 ":"SDR 白电平 ")+nits+" 尼特":"";
+  if(status!=0&&AtLeftCorner()){
+   int check=Call(GlassReferenceCheck);
+   if(check==1||check==2)label+=(label.Length==0?"":"   ·   ")+(check==1?"折射前取色吻合":"折射前取色有偏差");
+  }
+  Text("ColorInfo",label);
+  W<TextBlock>("ColorInfo").Visibility=label.Length>0?Visibility.Visible:Visibility.Collapsed;
+  int next=status>=1&&status<=3?Call(GlassGamut):-1;
+  if(next!=gamut)ShowGamut(next);
  }
  void BackdropStyle(){
   if(v[Material]!=Liquid)compareGlass=false;
@@ -460,6 +508,7 @@ class PanelApp {
  }
  void Start(int effect){
   mode=effect;clock.Restart();prev=0;
+  ReadColorRoute();
   if(diagnostic!=null){reportFrames=dropFrames=0;frameDt=0;reportAt=1;}
   W<Button>("Play").Visibility=mode==3?Visibility.Collapsed:Visibility.Visible;
   Text("DebugReadout",mode==3?("圆周预览 · "+v[16]+" px/s · 半径 "+v[17]+" px"):"圆周运动已停止");
@@ -672,8 +721,15 @@ class PanelApp {
   };
   W<Button>("CompareColor").Click+=delegate{
    compareGlass=!compareGlass;
-   if(compareGlass)ReadColorRoute();
    BackdropStyle();Start(0);
+  };
+  var gamutSlider=W<Slider>("GamutSlider");
+  gamutSlider.ValueChanged+=delegate{SetGamut((int)Math.Round(gamutSlider.Value));};
+  W<Button>("GamutToggle").Click+=delegate{SetGamut(gamut==0?previousGamut:0);};
+  W<Grid>("Stage").PreviewMouseWheel+=delegate(object sender,MouseWheelEventArgs e){
+   if(!compareGlass||mode!=0||gamut<0||gamut>100)return;
+   SetGamut(Math.Max(0,Math.Min(100,gamut+5*Math.Sign(e.Delta))));
+   e.Handled=true;
   };
   W<Button>("Backdrop").Click+=delegate{
    if(compareGlass){compareGlass=false;BackdropStyle();Start(0);return;}

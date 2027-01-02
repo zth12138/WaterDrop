@@ -23,6 +23,13 @@ struct GlassRGB {
   return a?(a<<24)|(channel(r)<<16)|(channel(g)<<8)|channel(b):0;
  }
 };
+// Flat center band shared by the preview and the pre-refraction check.
+struct GlassReference {
+ enum { Red=105,Green=167,Blue=227 };
+ static bool matches(DWORD color){
+  return abs(int((color>>16)&255)-Red)<=4&&abs(int((color>>8)&255)-Green)<=4&&abs(int(color&255)-Blue)<=4;
+ }
+};
 struct GlassImage {
  const BYTE *pixels;
  int w,h,ox,oy;

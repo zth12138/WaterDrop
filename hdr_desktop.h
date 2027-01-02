@@ -1,5 +1,6 @@
 #pragma once
 #include <d3d11.h>
+#include <cstddef>
 #include <memory>
 #include <new>
 #include <vector>
@@ -79,10 +80,33 @@ struct Probe {
  }
 };
 
+// DisplayConfig is a Win32 wire format. This MinGW 4.9 SDK lists both
+// -1 and 0xffffffff in DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY, so GCC
+// makes that enum 8 bytes and the SDK's path 88 bytes. Windows writes 72.
+// Keep the 32-bit fields explicit even when building for a 64-bit host.
+struct DisplayTarget {
+ LUID adapterId;
+ UINT32 id,modeInfoIdx,outputTechnology,rotation,scaling;
+ DISPLAYCONFIG_RATIONAL refreshRate;
+ UINT32 scanLineOrdering;
+ BOOL targetAvailable;
+ UINT32 statusFlags;
+};
+struct DisplayPath {
+ DISPLAYCONFIG_PATH_SOURCE_INFO sourceInfo;
+ DisplayTarget targetInfo;
+ UINT32 flags;
+};
+static_assert(sizeof(DisplayPath)==72&&sizeof(DisplayTarget)==48&&
+              offsetof(DisplayPath,targetInfo)==20&&offsetof(DisplayTarget,id)==8&&
+              offsetof(DisplayPath,flags)==68,"Unexpected QueryDisplayConfig path layout");
+static_assert(sizeof(DISPLAYCONFIG_MODE_INFO)==64&&sizeof(DISPLAYCONFIG_SOURCE_DEVICE_NAME)==84&&
+              sizeof(DISPLAYCONFIG_DEVICE_INFO_HEADER)==20,"Unexpected DisplayConfig packet layout");
+using ReadPaths=LONG (WINAPI *)(UINT32,UINT32*,DisplayPath*,UINT32*,DISPLAYCONFIG_MODE_INFO*,DISPLAYCONFIG_TOPOLOGY_ID*);
 struct Monitor {
  HMODULE user=GetModuleHandleW(L"user32.dll");
  decltype(&GetDisplayConfigBufferSizes) sizes=(decltype(&GetDisplayConfigBufferSizes))GetProcAddress(user,"GetDisplayConfigBufferSizes");
- decltype(&QueryDisplayConfig) query=(decltype(&QueryDisplayConfig))GetProcAddress(user,"QueryDisplayConfig");
+ ReadPaths query=(ReadPaths)GetProcAddress(user,"QueryDisplayConfig");
  decltype(&DisplayConfigGetDeviceInfo) deviceInfo=(decltype(&DisplayConfigGetDeviceInfo))GetProcAddress(user,"DisplayConfigGetDeviceInfo");
  HMONITOR handle=nullptr;
  MONITORINFOEXW info={};
@@ -104,7 +128,7 @@ struct Monitor {
    UINT paths=0,modes=0;
    probe.path=sizes(QDC_ONLY_ACTIVE_PATHS,&paths,&modes);
    if(probe.path!=ERROR_SUCCESS||!paths||!modes)return;
-   std::vector<DISPLAYCONFIG_PATH_INFO> list(paths);
+   std::vector<DisplayPath> list(paths);
    std::vector<DISPLAYCONFIG_MODE_INFO> config(modes);
    probe.path=query(QDC_ONLY_ACTIVE_PATHS,&paths,list.data(),&modes,config.data(),NULL);
    if(probe.path==ERROR_INSUFFICIENT_BUFFER)continue;
@@ -134,14 +158,18 @@ struct Monitor {
  void refresh(){
   if(!valid)return;
   struct ActiveColor {DISPLAYCONFIG_DEVICE_INFO_HEADER h;UINT flags,encoding,bits,mode;};
+  struct LegacyColor {DISPLAYCONFIG_DEVICE_INFO_HEADER h;UINT flags,encoding,bits;};
+  struct WhiteLevel {DISPLAYCONFIG_DEVICE_INFO_HEADER h;ULONG level;};
+  static_assert(sizeof(ActiveColor)==36&&sizeof(LegacyColor)==32&&sizeof(WhiteLevel)==24,
+                "Unexpected DisplayConfig color packet layout");
   ActiveColor color={};
   color.h={DISPLAYCONFIG_DEVICE_INFO_TYPE(15),sizeof(color),adapter,id};
   probe.mode=deviceInfo(&color.h)==ERROR_SUCCESS?int(color.mode):-1;
-  color.h.type=DISPLAYCONFIG_DEVICE_INFO_TYPE(9);color.h.size=sizeof(color)-sizeof(UINT);
-  probe.enabled=deviceInfo(&color.h)==ERROR_SUCCESS?int((color.flags>>1)&1):-1;
+  LegacyColor legacy={};
+  legacy.h={DISPLAYCONFIG_DEVICE_INFO_TYPE(9),sizeof(legacy),adapter,id};
+  probe.enabled=deviceInfo(&legacy.h)==ERROR_SUCCESS?int((legacy.flags>>1)&1):-1;
   // The target's SDR white level is an independent query. The older
   // advanced-color bit and the newer mode can disagree on some drivers.
-  struct WhiteLevel {DISPLAYCONFIG_DEVICE_INFO_HEADER h;ULONG level;};
   WhiteLevel w={};
   w.h={DISPLAYCONFIG_DEVICE_INFO_TYPE(11),sizeof(w),adapter,id};
   probe.whiteStatus=deviceInfo(&w.h);
@@ -155,16 +183,9 @@ struct Monitor {
 #pragma GCC push_options
 #pragma GCC target("sse2,fpmath=sse")
 #endif
-struct Color {
- float linear[65536];
+struct SrgbEncoder {
  BYTE srgb[4097];
- void setup(UINT white){
-  const float inv=1000.f/white;
-  for(unsigned n=0;n<32768;n++){
-   int exponent=n>>10,mantissa=n&1023;
-   float v=exponent==31?0.f:exponent?ldexpf(1.f+mantissa/1024.f,exponent-15):ldexpf(float(mantissa),-24);
-   linear[n]=v*inv;linear[n+32768]=-linear[n];
-  }
+ SrgbEncoder(){
   for(int i=0;i<=4096;i++){
    float x=i/4096.f;
    float y=x<=.0031308f?12.92f*x:1.055f*powf(x,1.f/2.4f)-.055f;
@@ -172,6 +193,40 @@ struct Color {
   }
  }
  BYTE encode(float v)const{return srgb[int(min(1.f,max(0.f,v))*4096.f+.5f)];}
+};
+
+// Windows still accepts an 8-bit ANI on an HDR10 output. Some native
+// cursor planes appear to expand the primaries relative to desktop SDR.
+// Interpolate in linear light between identity and the D65 Rec.709 to
+// Rec.2020 primary matrix. Keep the sRGB transfer and straight alpha.
+// This is an adjustable output compensation, not a conversion to PQ.
+struct CursorGamut : SrgbEncoder {
+ float decode[256];
+ CursorGamut(){
+  for(int i=0;i<256;i++){
+   float s=i/255.f;
+   decode[i]=s<=.04045f?s/12.92f:powf((s+.055f)/1.055f,2.4f);
+  }
+ }
+ DWORD adjust(DWORD pixel,float mix)const{
+  const float r=decode[(pixel>>16)&255],g=decode[(pixel>>8)&255],b=decode[pixel&255];
+  float x=r+mix*(.3292830f*(g-r)+.0433136f*(b-r));
+  float y=g+mix*(.0690973f*(r-g)+.0113623f*(b-g));
+  float z=b+mix*(.0163914f*(r-b)+.0880133f*(g-b));
+  return (pixel&0xff000000u)|(DWORD(encode(x))<<16)|(DWORD(encode(y))<<8)|encode(z);
+ }
+};
+
+struct Color : SrgbEncoder {
+ float linear[65536];
+ void setup(UINT white){
+  const float inv=1000.f/white;
+  for(unsigned n=0;n<32768;n++){
+   int exponent=n>>10,mantissa=n&1023;
+   float v=exponent==31?0.f:exponent?ldexpf(1.f+mantissa/1024.f,exponent-15):ldexpf(float(mantissa),-24);
+   linear[n]=v*inv;linear[n+32768]=-linear[n];
+  }
+ }
  DWORD pack(float r,float g,float b)const{
   // Compress out-of-gamut primaries towards a neutral of equal luminance,
   // then use one soft shoulder for all channels to preserve highlight hue.

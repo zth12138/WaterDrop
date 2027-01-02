@@ -12,7 +12,7 @@ struct CursorTrace {
  unsigned markers=0,gestures=0,sets=0,failed=0,initialSets=0;
  unsigned polls=0,hidden=0,suppressed=0,unknown=0,errors=0;
  int lastRole=-9,lastFlags=-9,lastVisual=-9,lastSource=-9;
- int lastColor=-1;
+ int lastColor=-1,lastReference=0;
  hdr::Probe lastProbe;
  struct GlassStats {
   double since=0.,longestTick=0.,longestSet=0.;
@@ -85,7 +85,7 @@ struct CursorTrace {
    if(ok)file=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
    ok=ok&&file!=INVALID_HANDLE_VALUE;bytes=0;
    char header[100];
-   int len=snprintf(header,sizeof(header),"# Waterdrop 5.58_GPT continued part=%u elapsed_ms\r\n",++part);
+   int len=snprintf(header,sizeof(header),"# Waterdrop 5.59_GPT continued part=%u elapsed_ms\r\n",++part);
    if(ok)ok=writeBlock(header,len);
   }
   if(ok&&lost){
@@ -214,7 +214,7 @@ struct CursorTrace {
   hooks[0]=SetWinEventHook(EVENT_SYSTEM_CAPTURESTART,EVENT_SYSTEM_MOVESIZEEND,NULL,eventProc,0,0,WINEVENT_OUTOFCONTEXT);
   hooks[1]=SetWinEventHook(EVENT_OBJECT_SHOW,EVENT_OBJECT_HIDE,NULL,eventProc,0,0,WINEVENT_OUTOFCONTEXT);
   hooks[2]=SetWinEventHook(EVENT_OBJECT_NAMECHANGE,EVENT_OBJECT_NAMECHANGE,NULL,eventProc,0,0,WINEVENT_OUTOFCONTEXT);
-  line("START Waterdrop 5.58_GPT A/B elapsed_ms QPC render=%dx%d A=ANI(2x600j) canvasA=%dx%d inset=%d canvasB=%dx%d requested=%s",N,N,aniSide,aniSide,aniInset,N,N,formatName());
+  line("START Waterdrop 5.59_GPT A/B elapsed_ms QPC render=%dx%d A=ANI(2x600j) canvasA=%dx%d inset=%d canvasB=%dx%d requested=%s",N,N,aniSide,aniSide,aniInset,N,N,formatName());
   line("LEGEND flags=0:hidden,1:showing,2:suppressed,-1:error role=-3:error,-2:null,-1:other,0:arrow,1:text,2:nwse,3:nesw,4:we,5:ns,6:move,7:wait,8:starting,9:cross,10:pen,11:hand");
   line("SOURCES captureMoveHook=%d cursorShowHideHook=%d cursorChangeHook=%d probeTarget_ms=2",
        int(hooks[0]!=NULL),int(hooks[1]!=NULL),int(hooks[2]!=NULL));
@@ -241,7 +241,7 @@ struct CursorTrace {
   if(!good())return;
   for(int i=0;i<roleCount;i++)(void)InterlockedExchangePointer(&known[i],slots[i].handle);
   lastTick=0;lastFlags=lastRole=lastVisual=lastSource=-9;lastHandle=NULL;
-  lastGlass=lastColor=-1;lastWhite=0;
+  lastGlass=lastColor=-1;lastWhite=0;lastReference=0;
   stats=GlassStats();
   active=true;line("RESUME");config();
  }

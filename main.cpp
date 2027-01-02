@@ -35,11 +35,13 @@ bool usePixels(){return staticCursor&&(material==Solid||samplesDesktop());}
 const char *formatName(){return usePixels()?"CUR_PIXEL":staticCursor?"CUR_XOR":"ANI";}
 DesktopTile desktop;
 LiquidLens lens;
+hdr::CursorGamut hdrGamut;
 AlphaInverse alphaInverse;
 double unavailableSince=0;
 // Preview settings share the current material's profile, not its live motion.
 enum ProfileOption { PreviewSpeed=16, PreviewRadius=17, ReturnSpeed=30, ClickRipple=37, RippleUnavailable=38,
-                     RippleRange=39, RippleFrequency=40, RippleAmplitude=41, GlassStatus=42 };
+                     RippleRange=39, RippleFrequency=40, RippleAmplitude=41, GlassStatus=42,
+                     GlassWhiteNits=43, GlassGamut=44, GlassReferenceCheck=45 };
 int previewSpeed=1600,previewRadius=60,returnSpeed=100;
 enum SystemOption { OpenOnLaunch=18, HotkeyEnabled, AlwaysOnTop, Acrylic, LoggingEnabled=36 };
 bool openOnLaunch=true,hotkeyEnabled=true,alwaysOnTop=false,acrylic=true;
@@ -136,6 +138,13 @@ LARGE_INTEGER freq;
 double prevTime=0,checkTime=0,lastPress=-1;
 double now(){LARGE_INTEGER t;QueryPerformanceCounter(&t);return double(t.QuadPart)/freq.QuadPart;}
 HMONITOR refreshMonitor=NULL;
+// This belongs to the output, not to a glass appearance preset. Keep
+// 0 available for drivers already matching the desktop's primaries.
+wchar_t gamutKey[64]={};
+int gamutStrength=100;
+bool canCompensate(){
+ return enabled&&material==Liquid&&!usePixels()&&gamutKey[0]&&desktop.hdr10On(refreshMonitor);
+}
 double refreshHz=60.,refreshInterval=1./(60.*1.04);
 bool updateRefresh(POINT p){
  HMONITOR monitor=MonitorFromPoint(p,MONITOR_DEFAULTTONEAREST);
@@ -143,8 +152,14 @@ bool updateRefresh(POINT p){
  refreshMonitor=monitor;
  double hz=60.;MONITORINFOEXW info={};info.cbSize=sizeof(info);
  DEVMODEW mode={};mode.dmSize=sizeof(mode);
- if(monitor&&GetMonitorInfoW(monitor,(LPMONITORINFO)&info)&&EnumDisplaySettingsW(info.szDevice,ENUM_CURRENT_SETTINGS,&mode)&&mode.dmDisplayFrequency>=30&&mode.dmDisplayFrequency<=1000)
-  hz=mode.dmDisplayFrequency;
+ gamutKey[0]=0;
+ if(monitor&&GetMonitorInfoW(monitor,(LPMONITORINFO)&info)){
+  if(EnumDisplaySettingsW(info.szDevice,ENUM_CURRENT_SETTINGS,&mode)&&mode.dmDisplayFrequency>=30&&mode.dmDisplayFrequency<=1000)
+   hz=mode.dmDisplayFrequency;
+  const wchar_t *name=wcsrchr(info.szDevice,L'\\');
+  wsprintfW(gamutKey,L"Gamut_%s",name?name+1:info.szDevice);
+  gamutStrength=readSetting(gamutKey,100,100,L"HDR");
+ }
  refreshHz=hz;refreshInterval=1./max(30.,min(1000.,hz*1.04));
  return true;
 }
@@ -472,9 +487,9 @@ bool paint(){
     hdr::Probe probe=desktop.colorProbe();
     if(route!=trace.lastColor||white!=trace.lastWhite||probe!=trace.lastProbe){
      const char *names[]={"gdi","hdr-fp16","gdi-unavailable","gdi-pointer","gdi-format","gdi-white","gdi-wait"};
-     trace.line("GLASS_COLOR path=%s sdrWhiteLevel=%u dxgiSpace=%d mode=%d advanced=%d config=%ld whiteStatus=%ld reportedWhite=%u hr=%08lx",
+     trace.line("GLASS_COLOR path=%s sdrWhiteLevel=%u dxgiSpace=%d mode=%d advanced=%d config=%ld whiteStatus=%ld reportedWhite=%u hr=%08lx gamut_pct=%d",
                 names[route],white,probe.space,probe.mode,probe.enabled,probe.path,probe.whiteStatus,
-                probe.white,(unsigned long)probe.error);
+                probe.white,(unsigned long)probe.error,canCompensate()?gamutStrength:0);
      trace.lastColor=route;trace.lastWhite=white;trace.lastProbe=probe;
     }
    }
@@ -483,6 +498,15 @@ bool paint(){
    if(reuse&&owns&&!dirty&&lens.lastWidth==width&&lens.lastOutline==outline&&
       frame.same(lens.geometry))return true;
    lens.apply(draw,frame,width,outline,background,refraction,blur,desktop.surroundings(frame),desktop.transmission());
+   // Only adjust the native cursor's colored lens pixels. Leave linear
+   // readback, optics, click rings, coverage and the WPF reference alone.
+   if(gamutStrength&&canCompensate()){
+    const float mix=gamutStrength*.01f;
+    for(int i=0;i<lens.count;i++){
+     DWORD &pixel=frame.b[lens.rays[i].k];
+     pixel=hdrGamut.adjust(pixel,mix);
+    }
+   }
    if(trace.active)trace.glassSample(background,frame);
   }else{
    previousLive=false;
@@ -899,6 +923,22 @@ int setLogging(bool on){
  tooltip();return int(on);
 }
 int getValue(int id){
+ if(id==GlassWhiteNits)return desktop.colorRoute()==hdr::LinearHDR?int((desktop.whiteLevel()*80+500)/1000):0;
+ if(id==GlassGamut)return canCompensate()?gamutStrength:101;
+ if(id==GlassReferenceCheck){
+  if(!enabled||material!=Liquid||!panelProcess||!motion.started||motion.speed>35.)return 0;
+  POINT p={};
+  if(!GetCursorPos(&p))return 0;
+  HWND under=WindowFromPoint(p);
+  DWORD pid=0;
+  if(!under||!GetWindowThreadProcessId(under,&pid)||pid!=GetProcessId(panelProcess))return 0;
+  int match=desktop.referenceMatch(p);
+  if(trace.active&&match&&match!=trace.lastReference){
+   trace.line("GLASS_CHECK input=%s gamut_pct=%d",match==1?"match":"different",canCompensate()?gamutStrength:0);
+   trace.lastReference=match;
+  }
+  return match;
+ }
  if(id==GlassStatus){
   if(!enabled||material!=Liquid)return 0;
   hdr::Probe p=desktop.colorProbe();
@@ -1054,6 +1094,16 @@ struct PresetBank {
  }
 } presets;
 int setValue(int id,int val){
+ if(id==GlassGamut){
+  if(!canCompensate()||val<0||val>100)return -1;
+  POINT p={};
+  if(!GetCursorPos(&p)||MonitorFromPoint(p,MONITOR_DEFAULTTONEAREST)!=refreshMonitor)return -1;
+  if(val==gamutStrength)return val;
+  if(!saveOption(gamutKey,val,L"HDR"))return -1;
+  gamutStrength=val;dirty=true;interactive=true;
+  trace.lastColor=-1;
+  return val;
+ }
  if(id>=RippleRange&&id<=RippleAmplitude){
   const wchar_t *key=id==RippleRange?L"RippleRange":id==RippleFrequency?L"RippleFrequency":L"RippleAmplitude";
   int &setting=id==RippleRange?rippleParams.range:id==RippleFrequency?rippleParams.frequency:rippleParams.amplitude;
@@ -1181,7 +1231,7 @@ void showMenu(){
  if(enabled&&!usePixels()){pass=Passage();roleGap=RoleGap();motion=Motion();if(!paint()||!syncRoles(now(),-1,true))pauseFX();}
  menu=true;
  HMENU m=CreatePopupMenu();
- AppendMenu(m,MF_STRING|MF_GRAYED,0,L"Waterdrop  ·  5.58_GPT");
+ AppendMenu(m,MF_STRING|MF_GRAYED,0,L"Waterdrop  ·  5.59_GPT");
  if(loggingEnabled){
   wchar_t status[100];
   if(!trace.good())lstrcpyW(status,L"诊断日志不可用");
@@ -1401,7 +1451,10 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR,int){
    if(!staticCursor&&material==Solid&&motionBlur&&interactive)
     draw.exposure.sample(V(schedulePoint.x,schedulePoint.y));
    bool changed=updateRefresh(schedulePoint);
-   if(changed)trace.line("MONITOR refresh_hz=%.2f",refreshHz);
+   if(changed){
+    trace.lastColor=-1;trace.lastReference=0;
+    trace.line("MONITOR refresh_hz=%.2f",refreshHz);
+   }
    if(changed&&(motion.active()||pass.needsFrame(t))){
     next=prevTime+refreshInterval;
     while(next<=t)next+=refreshInterval;

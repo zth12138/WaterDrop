@@ -210,9 +210,25 @@ public:
  }
  hdr::Route colorRoute()const{return hadImage?front->route:hdr::Standard;}
  hdr::Probe colorProbe()const{return hadImage?front->probe:hdr::Probe();}
+ bool hdr10On(HMONITOR output)const{
+  return output&&hadImage&&front->monitor==output&&front->probe.space==12;
+ }
  bool retained()const{return holdingGlass;}
  float transmission()const{return glassMix;}
  UINT whiteLevel()const{return hadImage?front->white:0;}
+ // Only queried over the left mark of the settings comparison plate.
+ // The nine taps sit above the white corner and the refracted stripes.
+ // Return a verdict only, never the desktop color or position.
+ int referenceMatch(POINT p)const{
+  if(!hadImage||holdingGlass||!front->stamp||GetTickCount64()-front->stamp>150||
+     p.x!=lastX||p.y!=lastY)return 0;
+  int x=lastX-front->x+5,y=lastY-front->y-12;
+  if(x<1||y<1||x>=front->w-1||y>=front->h-1)return 0;
+  int good=0;
+  for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++)
+   if(GlassReference::matches(front->rgb[(y+j)*front->w+x+i]))++good;
+  return good>=7?1:2;
+ }
  // Record the decision at sample selection, before the lens and cursor
  // allocation take any time. Only the UI thread reads these fields.
  int ageMs=-1;
@@ -284,7 +300,8 @@ public:
   }
   if(pending){
    resumeUntil=0.;
-   same=same&&ready->x==front->x&&ready->y==front->y&&ready->w==front->w&&ready->h==front->h&&
+   same=same&&ready->probe.space==front->probe.space&&ready->route==front->route&&
+        ready->x==front->x&&ready->y==front->y&&ready->w==front->w&&ready->h==front->h&&
         !memcmp(ready->rgb,front->rgb,ready->w*ready->h*sizeof(DWORD));
    swap(front,ready);pending=false;
   }

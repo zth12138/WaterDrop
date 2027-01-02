@@ -1,6 +1,6 @@
-Waterdrop 5.58_GPT 开发说明
+Waterdrop 5.59_GPT 开发说明
 
-在 Windows 使用 MinGW g++、windres 和 .NET Framework 4.8 的 WPF 与 C# 编译器。源码采用 UTF-8。在项目根目录运行 build.cmd，发布程序输出到 release\5.58_GPT。使用 x86 构建以匹配预览 DLL。本机使用 MinGW 4.9.2。
+在 Windows 使用 MinGW g++、windres 和 .NET Framework 4.8 的 WPF 与 C# 编译器。源码采用 UTF-8。在项目根目录运行 build.cmd，发布程序输出到 release\5.59_GPT。使用 x86 构建以匹配预览 DLL。本机使用 MinGW 4.9.2。
 主程序支持 /silent 仅启动托盘，/exit 正常退出。设置程序支持 /render 离线输出默认界面的 settings.png。field.jpg 为随包提供的背景，field.py 可用 Python 和 Pillow 重新生成。
 
 main.cpp 实现托盘、光标更新、配置和异常还原。主程序通过 WM_APP+40、41 与设置窗口交换整数参数，校验参数范围并统一持久化。关闭设置窗口后主程序保持运行。
@@ -163,3 +163,7 @@ FP16 画面为线性 scRGB，1.0 对应 80 尼特。将各通道乘以 1000 / SD
 5.58_GPT 首次构建优先复制 release\5.57_GPT\Waterdrop.ini。按显示器独立读取 IDXGIOutput6::GetDesc1 和 DisplayConfig。仅当 DXGI 报告空间 12（RGB_FULL_G2084_NONE_P2020）或系统报告 activeColorMode=2 时允许 HDR 采集。GetDeviceInfo 在两种高级颜色查询之外单独读取 SDR 白电平，未返回有效值时仅对已确认的 HDR 屏暂按 2538（约 203 尼特）转换。GLASS_COLOR 记录实际路径、两个检测结果、白电平、状态码。只读 IPC 42 返回对照色板的取色说明。预览 DLL 模式 9 使用等高的两处输入色带，左侧显示 Windows 指针，右侧由预览程序绘制。
 液态玻璃近景沿速度方向提前 12 ms，限 64 px，真实热点和环境光中心不变。短暂越界保留最多 50 ms，之后 80 ms 过渡至备用材质。样本年龄超过 200 ms 时也开始过渡，280 ms 失效。跨屏不复用近景。局部越界使用取样边缘色。GLASS_SAMPLE 新增 outside_held 与 expired_held。GLASS_STATS 按约 1 秒的统计窗口汇总 tick 耗时、超过刷新周期的次数、当前角色及其它角色安装计数，不依赖按键触发。
 原生 ANI 保持启用时预装所有角色，动态玻璃优先更新可见角色和箭头。平稳后每 40 ms 最多同步一个其它角色。静止时相对上一次发布帧逐通道误差不超过一级且轮廓完全相同才跳过重装。
+
+5.59_GPT 首次构建优先复制 release\5.58_GPT\Waterdrop.ini。hdr_desktop.h 定义 DisplayPath，固定 QueryDisplayConfig 路径长度为 72 字节，targetInfo 偏移 20，目标编号偏移 28。MinGW 4.9.2 旧头文件将 DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY 编译为 8 字节，使原结构长度变成 88。颜色查询各自使用清零后的独立参数包。静态断言检查路径、模式和参数包的布局。
+只读 IPC 43 提供取色使用的 SDR 白电平（尼特），IPC 44 对应 [HDR] Gamut_DISPLAYn（0 至 100，默认 100，读取值 101 表示不适用）。仅在原生液态玻璃且 DXGI 报告 HDR10 输出时，在折射和着色后按强度混合线性 Rec.709 到 Rec.2020 的原色矩阵，仍用 sRGB 传递函数编码 8 位 ANI。保持 Alpha、热点、几何、预览与取样原图。此补偿用于对照，不代表所有驱动都需要色域转换。
+只读 IPC 45 在同色对照白角附近请求底色判定。主进程验证指针位于设置进程窗口，读取指针上方已有取样的 3×3 区域，至少 7 点在每通道 ±4 以内视为吻合。只返回无法判断、吻合或有偏差。GLASS_CHECK 仅记录判定及补偿强度。
